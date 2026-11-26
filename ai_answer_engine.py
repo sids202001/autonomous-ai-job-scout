@@ -171,7 +171,14 @@ Experience: {YEARS_OF_EXPERIENCE} years, Current: {CURRENT_COMPANY} ({CURRENT_TI
 Clearance: {SECURITY_CLEARANCE}, Languages: {LANGUAGES_SPOKEN}, Start Date: {AVAILABLE_START_DATE}
 """
 
+_MAX_ANSWER_CACHE_ENTRIES = 256
 _ANSWER_CACHE = {}
+
+
+def _answer_cache_put(key: str, value: str) -> None:
+    if key not in _ANSWER_CACHE and len(_ANSWER_CACHE) >= _MAX_ANSWER_CACHE_ENTRIES:
+        _ANSWER_CACHE.pop(next(iter(_ANSWER_CACHE)), None)
+    _ANSWER_CACHE[key] = value
 
 # Priority ordered list of tuples: (regex pattern, answer)
 FAST_PATH_PATTERNS = [
@@ -404,7 +411,7 @@ def get_ai_answer(question_text: str, options: list[str] = None, field_type: str
                 )
             )
             ans = response.text.strip()
-            _ANSWER_CACHE[cache_key] = ans
+            _answer_cache_put(cache_key, ans)
             return ans
         except Exception as e:
             logger.error(f"Gemini API error: {e}")
@@ -846,13 +853,13 @@ def get_best_option(question: str, options: list[str]) -> str:
             
             # Validate answer is actually in options
             if ans in options:
-                _ANSWER_CACHE[cache_key] = ans
+                _answer_cache_put(cache_key, ans)
                 return ans
             else:
                 # Fuzzy match if AI returned slight variation
                 for opt in options:
                     if ans.lower() in opt.lower() or opt.lower() in ans.lower():
-                        _ANSWER_CACHE[cache_key] = opt
+                        _answer_cache_put(cache_key, opt)
                         return opt
         except Exception as e:
             logger.error(f"Gemini API error in get_best_option: {e}")

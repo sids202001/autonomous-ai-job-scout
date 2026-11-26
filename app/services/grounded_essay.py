@@ -410,9 +410,16 @@ _STOPWORDS: Set[str] = set(
 _CTX: contextvars.ContextVar[Optional[Dict[str, Any]]] = contextvars.ContextVar("grounded_essay_ctx", default=None)
 _GLOBAL_CTX: Dict[str, Any] = {}
 _LOCK = threading.RLock()
+_MAX_CACHE_ENTRIES = 128
 _SOURCE_CACHE: Dict[str, Dict[str, Any]] = {}
 _ESSAY_CACHE: Dict[str, Dict[str, Any]] = {}
 _ESSAY_REGISTRY: Dict[str, Dict[str, Any]] = {}
+
+
+def _cache_put(cache: Dict[str, Any], key: str, value: Any) -> None:
+    if key not in cache and len(cache) >= _MAX_CACHE_ENTRIES:
+        cache.pop(next(iter(cache)), None)
+    cache[key] = value
 
 
 def set_application_context(
@@ -1000,7 +1007,7 @@ def gather_company_sources(ctx: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         "about_source": about_src,
     }
     with _LOCK:
-        _SOURCE_CACHE[cache_key] = res
+        _cache_put(_SOURCE_CACHE, cache_key, res)
     return res
 
 
@@ -1794,7 +1801,7 @@ def write_grounded_open_answer(
                     "created_at": datetime.now().isoformat(),
                 }
                 with _LOCK:
-                    _ESSAY_CACHE[cache_key] = rec
+                    _cache_put(_ESSAY_CACHE, cache_key, rec)
                 _register(question, rec)
                 logger.info(f"[GROUNDED_ESSAY] Wrote grounded answer (LLM) for '{question}': {answer}")
                 return answer
@@ -1818,7 +1825,7 @@ def write_grounded_open_answer(
             "created_at": datetime.now().isoformat(),
         }
         with _LOCK:
-            _ESSAY_CACHE[cache_key] = rec
+            _cache_put(_ESSAY_CACHE, cache_key, rec)
         _register(question, rec)
         logger.info(f"[GROUNDED_ESSAY] Wrote verified grounded answer for '{question}': {det['answer']}")
         return det["answer"]
@@ -1833,7 +1840,7 @@ write_why_company_answer = write_grounded_open_answer
 def _register(question: str, rec: Dict[str, Any]) -> None:
     key = hashlib.sha256(_norm_text(rec["answer"]).encode()).hexdigest()
     with _LOCK:
-        _ESSAY_REGISTRY[key] = dict(rec, question=question)
+        _cache_put(_ESSAY_REGISTRY, key, dict(rec, question=question))
     try:
         os.makedirs(os.path.dirname(ESSAY_LOG_PATH), exist_ok=True)
         with open(ESSAY_LOG_PATH, "a", encoding="utf-8") as f:
