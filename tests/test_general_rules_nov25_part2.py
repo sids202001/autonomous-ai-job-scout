@@ -320,6 +320,95 @@ class TestPlaywrightPortalSkipOptionalAndConditionals(unittest.IsolatedAsyncioTe
         self.assertIsNone(await page.locator("#card-opt-unknown button[data-option='no']").get_attribute("aria-pressed"))
         await page.close()
 
+    async def test_multiselect_judge_reads_react_select_chips_for_numeric_ids(self):
+        from app.services.llm_verifier import extract_form_state
+        from app.services.presubmit_review import extract_dom_fields_for_review
+
+        page = await self.browser.new_page()
+        await page.set_content("""
+        <form>
+          <div class="select__container">
+            <label for="4024620002">Which programming languages have you used? *</label>
+            <div class="select__control">
+              <div class="select__value-container select__value-container--is-multi">
+                <div class="select__multi-value"><div class="select__multi-value__label">Python</div><div class="select__multi-value__remove">×</div></div>
+                <div class="select__multi-value"><div class="select__multi-value__label">SQL</div><div class="select__multi-value__remove">×</div></div>
+                <div class="select__input-container">
+                  <input id="4024620002" class="select__input" type="text" role="combobox" aria-required="true" value="" />
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="select-shell">
+            <label for="430">Please select up to 2 ethnicities *</label>
+            <div class="select__control">
+              <div class="select__multi-value"><div class="select__multi-value__label">Asian</div></div>
+              <div class="select__input-container">
+                <input id="430" class="select__input" type="text" role="combobox" aria-required="true" value="" />
+              </div>
+            </div>
+          </div>
+        </form>
+        """)
+        state = await extract_form_state(page)
+        by_name = {f["name"]: f for f in state["fields"]}
+        self.assertIn("4024620002", by_name)
+        self.assertEqual(by_name["4024620002"]["value"], "Python, SQL")
+        self.assertIn("430", by_name)
+        self.assertEqual(by_name["430"]["value"], "Asian")
+
+        rev_fields = await extract_dom_fields_for_review(page)
+        self.assertTrue(any(f["value"] == "Python, SQL" for f in rev_fields))
+        await page.close()
+
+
+class TestPartCGeneralRules(unittest.TestCase):
+    def test_top_preference_attestation_general_rule_and_guards(self):
+        from app.services.form_guards import solve_application_attestation_question
+        from form_filler import DeterministicEngine
+
+        akuna_q = (
+            'By submitting this application and answering “yes” below, I acknowledge that this role '
+            'is my top preference and I will not be considered for other Tech and/or Quant roles at '
+            'Akuna for this recruiting season.'
+        )
+        self.assertEqual(solve_application_attestation_question(akuna_q, ["Yes", "No"]), "Yes")
+        self.assertEqual(DeterministicEngine.solve(akuna_q, ["Yes", "No"], is_required=True), "Yes")
+
+        generic_q = "I confirm this position is my first choice for this recruiting season."
+        self.assertEqual(solve_application_attestation_question(generic_q, ["I acknowledge", "Decline"]), "I acknowledge")
+
+        # Negative guards: marketing & non-compete must NOT match
+        self.assertIsNone(solve_application_attestation_question("I acknowledge I want marketing newsletters for this recruiting season.", ["Yes", "No"]))
+        self.assertIsNone(solve_application_attestation_question("I confirm I have a non-compete agreement for this recruiting season.", ["Yes", "No"]))
+
+    def test_office_preference_general_rule_and_international_halt(self):
+        from app.services.form_guards import solve_office_preference_question
+        from form_filler import DeterministicEngine
+
+        graphcore_q = "Which of our offices would you prefer to work from?"
+        graphcore_opts = [
+            "Austin, Texas, USA", "Bengaluru, India", "Bristol, UK", "Cambridge, UK",
+            "Gdańsk, Poland", "Hsinchu, Taiwan", "London, UK", "Milpitas, California", "Taipei, Taiwan",
+        ]
+        self.assertEqual(solve_office_preference_question(graphcore_q, graphcore_opts), "Austin, Texas, USA")
+        self.assertEqual(DeterministicEngine.solve(graphcore_q, graphcore_opts, is_required=True), "Austin, Texas, USA")
+
+        # DC metro wins over other US cities
+        self.assertEqual(
+            solve_office_preference_question("Preferred office location", ["New York, NY", "Washington, DC", "London, UK"]),
+            "Washington, DC",
+        )
+        # US Remote wins over non-DC US cities
+        self.assertEqual(
+            solve_office_preference_question("Preferred work location", ["Austin, TX", "Remote - US", "London, UK"]),
+            "Remote - US",
+        )
+        # International-only returns None (preserves safe-halt)
+        self.assertIsNone(
+            solve_office_preference_question(graphcore_q, ["London, UK", "Bristol, UK", "Bengaluru, India"])
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

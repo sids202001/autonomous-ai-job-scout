@@ -139,14 +139,22 @@ async def extract_form_state(page) -> Dict[str, Any]:
                 if (el.type === "hidden" || el.type === "submit" || el.type === "button") return;
                 if (el.offsetParent === null && el.type !== "checkbox" && el.type !== "radio" && el.getAttribute("role") !== "radio") return;
                 
-                // Container & label detection (prefer outer field card over inner option wrappers)
-                const parent = el.closest(".ashby-application-form-field-entry, [class*='fieldEntry'], [class*='field-entry'], [class*='FieldEntry'], fieldset, .application-question, .field, .field-wrapper, .form-group") || el.parentElement;
-                let label = el.getAttribute("aria-label") || el.placeholder || el.name || el.id || "";
-                if (parent) {
+                // Container & label detection (prefer outer field card or select container over inner option wrappers)
+                const selectContainer = el.closest(".select__container, .select-shell, .select, [class*='select__container'], [class*='SelectContainer']");
+                const parent = el.closest(".ashby-application-form-field-entry, [class*='fieldEntry'], [class*='field-entry'], [class*='FieldEntry'], fieldset, .application-question, .field, .field-wrapper, .form-group") || selectContainer || el.parentElement;
+                let label = "";
+                if (el.id) {
+                    const lf = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                    if (lf && lf.innerText.trim()) label = lf.innerText.trim();
+                }
+                if (!label && parent) {
                     const lblEl = parent.querySelector("label, legend, .label, .text, [id$='-label'], [class*='title'], [class*='Title']");
                     if (lblEl && lblEl.innerText.trim()) {
                         label = lblEl.innerText.trim();
                     }
+                }
+                if (!label) {
+                    label = el.getAttribute("aria-label") || el.placeholder || el.name || el.id || "";
                 }
                 label = label.replace(/[✱*]/g, "").trim();
 
@@ -197,10 +205,22 @@ async def extract_form_state(page) -> Dict[str, Any]:
                     val = opt ? opt.text.trim() : (el.value || "");
                 } else {
                     val = el.value ? el.value.trim() : "";
-                    if (!val && parent) {
-                        const singleVal = parent.querySelector(".select__single-value, [class*='singleValue'], [class*='single-value']");
-                        if (singleVal && singleVal.innerText.trim()) {
-                            val = singleVal.innerText.trim();
+                    const valScope = selectContainer || parent;
+                    if (!val && valScope) {
+                        const multiEls = Array.from(valScope.querySelectorAll(".select__multi-value__label, [class*='multiValueLabel'], [class*='multi-value__label']"));
+                        const multiFallbacks = multiEls.length ? multiEls : Array.from(valScope.querySelectorAll(".select__multi-value, [class*='multiValue'], [class*='multi-value']"));
+                        const multiVals = [];
+                        multiFallbacks.forEach(m => {
+                            const t = (m.innerText || "").replace(/×/g, "").trim();
+                            if (t && !multiVals.includes(t)) multiVals.push(t);
+                        });
+                        if (multiVals.length > 0) {
+                            val = multiVals.join(", ");
+                        } else {
+                            const singleVal = valScope.querySelector(".select__single-value, [class*='singleValue'], [class*='single-value']");
+                            if (singleVal && singleVal.innerText.trim()) {
+                                val = singleVal.innerText.trim();
+                            }
                         }
                     }
                 }
@@ -233,12 +253,25 @@ async def extract_form_state(page) -> Dict[str, Any]:
             return await page.evaluate(r'''() => {
                 const fields = [];
                 document.querySelectorAll("input:not([type='hidden']), select, textarea").forEach(el => {
+                    let val = el.value || '';
+                    if (!val) {
+                        const sc = el.closest(".select__container, .select-shell, .select, [class*='select__container'], [class*='SelectContainer'], .field, .application-question");
+                        if (sc) {
+                            const mEls = Array.from(sc.querySelectorAll(".select__multi-value__label, [class*='multiValueLabel'], [class*='multi-value__label'], .select__multi-value, [class*='multiValue'], [class*='multi-value']"));
+                            const mVals = [...new Set(mEls.map(m => (m.innerText || '').replace(/×/g, '').trim()).filter(Boolean))];
+                            if (mVals.length) val = mVals.join(', ');
+                            else {
+                                const sv = sc.querySelector(".select__single-value, [class*='singleValue'], [class*='single-value']");
+                                if (sv && sv.innerText.trim()) val = sv.innerText.trim();
+                            }
+                        }
+                    }
                     fields.push({
                         tag: el.tagName.toLowerCase(),
                         type: el.type || 'text',
                         name: el.name || el.id || '',
                         label: el.name || el.id || el.placeholder || '',
-                        value: el.value || '',
+                        value: val,
                         required: Boolean(el.required || el.getAttribute('aria-required') === 'true')
                     });
                 });

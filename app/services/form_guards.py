@@ -884,6 +884,16 @@ def solve_canonical_screening_question(
     if visa_status_ans is not None:
         return visa_status_ans
 
+    # 4c3. General top-preference / recruiting-season application attestation (e.g. "I acknowledge that this role is my top preference...")
+    attest_ans = solve_application_attestation_question(q, choices)
+    if attest_ans is not None:
+        return attest_ans
+
+    # 4c4. General office-preference rule (profile-driven: DC metro -> US Remote -> US office; never picks non-US office)
+    office_pref_ans = solve_office_preference_question(q, choices)
+    if office_pref_ans is not None:
+        return office_pref_ans
+
     # 4d. Conditional follow-up fields whose parent condition is false/not-applicable
     #     (optional -> "" / skip; required -> "N/A"; never halts)
     cond_ans = solve_conditional_followup(
@@ -933,6 +943,141 @@ def solve_canonical_screening_question(
                 choices=choices,
             )
         return ""
+
+    return None
+
+
+# ============================================================================
+# General Rule: Application Top-Preference / Submission Attestation
+# ============================================================================
+
+_ATTESTATION_STEM_RE = re.compile(
+    r"(?:by\s+submitting\s+this\s+application|i\s+acknowledge\b|i\s+confirm\b|i\s+attest\b|"
+    r"i\s+understand\s+and\s+(?:agree|acknowledge)\b|this\s+acknowledg(?:e)?ment\b)",
+    re.IGNORECASE,
+)
+
+_ATTESTATION_TOPIC_RE = re.compile(
+    r"(?:top\s+preference|primary\s+(?:preference|choice)|first\s+choice|"
+    r"not\s+be\s+considered\s+for\s+other|single\s+role|this\s+recruiting\s+season|"
+    r"truthful\s+and\s+accurate|accurate\s+and\s+complete|information\s+(?:i\s+have\s+)?provided\s+is\s+true)",
+    re.IGNORECASE,
+)
+
+_ATTESTATION_EXCLUDED_RE = re.compile(
+    r"(?:marketing|promotional|talent\s+(?:pool|network|community)|newsletter|"
+    r"non-?compete|arbitration|class\s+action|waive\s+my\s+right)",
+    re.IGNORECASE,
+)
+
+
+def solve_application_attestation_question(
+    question: str,
+    choices: Optional[List[str]] = None,
+) -> Optional[str]:
+    """
+    General rule for top-preference / recruiting-season / truthful-submission attestations.
+    Answers affirmatively ('Yes' / 'I acknowledge' / 'I agree') when the prompt is an
+    application-submission attestation and not marketing/legal-waiver consent.
+    """
+    if not question:
+        return None
+    q_low = question.strip().lower()
+    if _ATTESTATION_EXCLUDED_RE.search(q_low):
+        return None
+    if not (_ATTESTATION_STEM_RE.search(q_low) and _ATTESTATION_TOPIC_RE.search(q_low)):
+        return None
+
+    if choices:
+        for pat in (
+            r"^yes\b",
+            r"^i\s*(?:acknowledge|agree|confirm|attest|understand)\b",
+            r"^(?:acknowledge|agree|confirm|true)\b",
+        ):
+            for c in choices:
+                c_s = str(c).strip()
+                if re.search(pat, c_s, re.IGNORECASE) and not re.search(r"\b(?:no|decline|do\s+not)\b", c_s, re.IGNORECASE):
+                    return c_s
+    return "Yes"
+
+
+# ============================================================================
+# General Rule: Profile-Driven Office Preference Resolver
+# ============================================================================
+
+_OFFICE_PREF_RE = re.compile(
+    r"(?:which\s+(?:of\s+our\s+)?offices?\s+(?:would\s+you\s+|do\s+you\s+)?prefer|"
+    r"preferred\s+(?:office|work\s+location|hub|work\s+site)|"
+    r"office\s+(?:location\s+)?preference|"
+    r"which\s+(?:office|work)\s+location\s+(?:would\s+you\s+|do\s+you\s+)?prefer)",
+    re.IGNORECASE,
+)
+
+_NON_US_COUNTRY_RE = re.compile(
+    r"\b(?:uk|u\.k\.|united\s+kingdom|england|scotland|india|poland|taiwan|canada|"
+    r"germany|france|china|japan|singapore|australia|ireland|israel|netherlands|"
+    r"spain|italy|brazil|mexico|sweden|switzerland|korea|hong\s+kong|dubai|uae)\b",
+    re.IGNORECASE,
+)
+
+_US_OPTION_RE = re.compile(
+    r"(?:\b(?:usa|u\.s\.a\.|united\s+states|u\.s\.)\b|"
+    r",\s*(?:alabama|alaska|arizona|arkansas|california|colorado|connecticut|delaware|"
+    r"florida|georgia|hawaii|idaho|illinois|indiana|iowa|kansas|kentucky|louisiana|"
+    r"maine|maryland|massachusetts|michigan|minnesota|mississippi|missouri|montana|"
+    r"nebraska|nevada|new\s+hampshire|new\s+jersey|new\s+mexico|new\s+york|"
+    r"north\s+carolina|north\s+dakota|ohio|oklahoma|oregon|pennsylvania|rhode\s+island|"
+    r"south\s+carolina|south\s+dakota|tennessee|texas|utah|vermont|virginia|"
+    r"washington|west\s+virginia|wisconsin|wyoming|district\s+of\s+columbia)\b|"
+    r",\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b|"
+    r"\b(?:austin|milpitas|san\s+francisco|new\s+york|nyc|seattle|boston|chicago|"
+    r"los\s+angeles|san\s+jose|mountain\s+view|palo\s+alto|sunnyvale|santa\s+clara|"
+    r"denver|atlanta|dallas|houston|miami|philadelphia|pittsburgh|raleigh|durham)\b)",
+    re.IGNORECASE,
+)
+
+
+def solve_office_preference_question(
+    question: str,
+    choices: Optional[List[str]] = None,
+) -> Optional[str]:
+    """
+    General profile-driven office-preference rule (candidate lives in Washington, DC and is
+    willing to relocate anywhere in the US).
+    Priority:
+      1. DC metro office (excluding Washington State / Seattle)
+      2. US Remote option
+      3. US office (excluding non-US countries)
+      4. None if only non-US offices are offered (preserves safe-halt)
+    """
+    if not question or not choices:
+        return None
+    if not _OFFICE_PREF_RE.search(question.strip()):
+        return None
+
+    clean = [str(c).strip() for c in choices if str(c).strip()]
+    if not clean:
+        return None
+
+    # 1. DC metro office first
+    for c in clean:
+        c_low = c.lower()
+        if any(w in c_low for w in ("seattle", "washington state", "bellevue", "redmond")):
+            continue
+        if any(dc in c_low for dc in DC_METRO_KEYWORDS):
+            return c
+
+    # 2. Remote / US Remote
+    for c in clean:
+        if re.search(r"^(?:remote|remote\s*(?:-|\()?\s*u\.?s\.?a?\.?\)?|u\.?s\.?a?\.?\s*remote)$", c, re.IGNORECASE):
+            return c
+
+    # 3. Any US office (never select a non-US country)
+    for c in clean:
+        if _NON_US_COUNTRY_RE.search(c):
+            continue
+        if _US_OPTION_RE.search(c):
+            return c
 
     return None
 

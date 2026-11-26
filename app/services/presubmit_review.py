@@ -655,13 +655,20 @@ async def extract_dom_fields_for_review(page) -> List[Dict[str, Any]]:
             if (q) fields.push({label: q, value: val, type: el.tagName.toLowerCase() === 'textarea' ? 'textarea' : (el.type || 'text'), required: req});
         });
 
-        // 4. React-Select containers (Greenhouse)
+        // 4. React-Select containers (Greenhouse — single & multi-select)
         document.querySelectorAll('.select__container').forEach(cont => {
             if (cont.offsetParent === null) return;
             const lbl = cont.querySelector('label');
-            const valEl = cont.querySelector('.select__single-value, .select__multi-value__label');
+            const multiEls = Array.from(cont.querySelectorAll('.select__multi-value__label, [class*="multiValueLabel"], [class*="multi-value__label"]'));
+            const multiVals = [...new Set(multiEls.map(m => (m.innerText || '').replace(/×/g, '').trim()).filter(Boolean))];
+            let val = '';
+            if (multiVals.length > 0) {
+                val = multiVals.join(', ');
+            } else {
+                const valEl = cont.querySelector('.select__single-value, [class*="singleValue"], [class*="single-value"]');
+                val = valEl ? valEl.innerText.trim() : '';
+            }
             const q = lbl ? lbl.innerText.replace(/[✱*]/g, '').trim() : '';
-            const val = valEl ? valEl.innerText.trim() : '';
             const req = Boolean(cont.innerText.includes('*') || cont.querySelector('[aria-required="true"]'));
             if (q) fields.push({label: q, value: val, type: 'select', required: req});
         });
