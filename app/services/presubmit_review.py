@@ -338,6 +338,13 @@ def _evaluate_field_deterministic(
         if any(frag in val_low for frag in BANNED_PROSE_FRAGMENTS):
             return _fail(f"Generated/canned prose detected in free-text field: '{val[:80]}...'")
         try:
+            from app.services.closed_world_qa import lookup_verified_qa
+            cw_hit = lookup_verified_qa(label, val)
+            if cw_hit:
+                return _pass(f"Citation-verified closed-world Q&A ({cw_hit.get('tier')}: {cw_hit.get('citations')})")
+        except Exception:
+            pass
+        try:
             from app.services.grounded_essay import is_open_text_question, verify_open_text_field
             if is_open_text_question(label) or len(val) > 80:
                 if profile_strings is not None and val_low in profile_strings:
@@ -349,7 +356,16 @@ def _evaluate_field_deterministic(
                 return _fail(f"Unverified free-text prose not in profile.json: '{val[:80]}...'")
 
     # 20. Record-Grounding Fallback (catches new unknown screening questions even without GEMINI_API_KEY):
-    # Verify that the filled value matches either a known profile.json value or DeterministicEngine's canonical answer.
+    # Verify that the filled value matches a verified closed-world Q&A answer, a known profile.json value,
+    # or DeterministicEngine's canonical answer.
+    try:
+        from app.services.closed_world_qa import lookup_verified_qa
+        cw_hit = lookup_verified_qa(label, val)
+        if cw_hit:
+            return _pass(f"Citation-verified closed-world Q&A ({cw_hit.get('tier')}: {cw_hit.get('citations')})")
+    except Exception:
+        pass
+
     if profile_strings and any(val_low == ps or (len(val_low) >= 4 and val_low in ps) for ps in profile_strings):
         return _pass("Value grounded directly in profile.json")
 

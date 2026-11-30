@@ -960,7 +960,10 @@ _ATTESTATION_STEM_RE = re.compile(
 _ATTESTATION_TOPIC_RE = re.compile(
     r"(?:top\s+preference|primary\s+(?:preference|choice)|first\s+choice|"
     r"not\s+be\s+considered\s+for\s+other|single\s+role|this\s+recruiting\s+season|"
-    r"truthful\s+and\s+accurate|accurate\s+and\s+complete|information\s+(?:i\s+have\s+)?provided\s+is\s+true)",
+    r"truthful\s+and\s+accurate|accurate\s+and\s+complete|"
+    r"information\s+(?:i\s+(?:have\s+)?)?(?:provide|provided|submit|submitted)\s+is\s+true|"
+    r"true,?\s+complete,?\s+and\s+(?:accurate|reflects\s+my\s+own)|"
+    r"reflects\s+my\s+own\s+experience)",
     re.IGNORECASE,
 )
 
@@ -1002,21 +1005,32 @@ def solve_application_attestation_question(
 
 
 # ============================================================================
-# General Rule: Profile-Driven Office Preference Resolver
+# General Rule: Profile-Driven Office Location / Preference Resolver
 # ============================================================================
 
 _OFFICE_PREF_RE = re.compile(
-    r"(?:which\s+(?:of\s+our\s+)?offices?\s+(?:would\s+you\s+|do\s+you\s+)?prefer|"
-    r"preferred\s+(?:office|work\s+location|hub|work\s+site)|"
+    r"(?:which\s+(?:of\s+(?:our|the|these)\s+)?(?:office\s+locations?|offices?|work\s+locations?|locations?|hubs?)\s+"
+    r"(?:would\s+you|do\s+you|are\s+you)\s+(?:prefer|be\s+open\s+to|open\s+to|willing\s+to|able\s+to|interested\s+in|like\s+to)|"
+    r"which\s+(?:of\s+(?:our|the|these)\s+)?(?:office\s+locations?|offices?)\s+(?:are\s+you\s+)?(?:open|willing|able)|"
+    r"preferred\s+(?:office(?:\s+location)?|work\s+location|location|hub|work\s+site)|"
     r"office\s+(?:location\s+)?preference|"
-    r"which\s+(?:office|work)\s+location\s+(?:would\s+you\s+|do\s+you\s+)?prefer)",
+    r"location\s+preference|"
+    r"which\s+(?:office|work)\s+location\s+(?:would\s+you\s+|do\s+you\s+)?(?:prefer|work\s+from)|"
+    r"our\s+team\s+is\s+located\s+across\s+multiple.*(?:office|location|city|cities|open\s+to|prefer))",
     re.IGNORECASE,
 )
 
 _NON_US_COUNTRY_RE = re.compile(
-    r"\b(?:uk|u\.k\.|united\s+kingdom|england|scotland|india|poland|taiwan|canada|"
-    r"germany|france|china|japan|singapore|australia|ireland|israel|netherlands|"
-    r"spain|italy|brazil|mexico|sweden|switzerland|korea|hong\s+kong|dubai|uae)\b",
+    r"\b(?:uk|u\.k\.|united\s+kingdom|england|scotland|london|bristol|cambridge|"
+    r"india|bengaluru|bangalore|mumbai|hyderabad|delhi|pune|"
+    r"poland|gda[nń]sk|warsaw|krakow|"
+    r"taiwan|taipei|hsinchu|"
+    r"canada|toronto|vancouver|montreal|ottawa|waterloo|"
+    r"germany|berlin|munich|france|paris|china|beijing|shanghai|japan|tokyo|"
+    r"singapore|australia|sydney|melbourne|ireland|dublin|israel|tel\s+aviv|"
+    r"netherlands|amsterdam|spain|madrid|barcelona|italy|milan|"
+    r"brazil|mexico|sweden|stockholm|switzerland|zurich|korea|seoul|"
+    r"hong\s+kong|dubai|uae|abu\s+dhabi)\b",
     re.IGNORECASE,
 )
 
@@ -1030,11 +1044,110 @@ _US_OPTION_RE = re.compile(
     r"south\s+carolina|south\s+dakota|tennessee|texas|utah|vermont|virginia|"
     r"washington|west\s+virginia|wisconsin|wyoming|district\s+of\s+columbia)\b|"
     r",\s*(?:AL|AK|AZ|AR|CA|CO|CT|DE|FL|GA|HI|ID|IL|IN|IA|KS|KY|LA|ME|MD|MA|MI|MN|MS|MO|MT|NE|NV|NH|NJ|NM|NY|NC|ND|OH|OK|OR|PA|RI|SC|SD|TN|TX|UT|VT|VA|WA|WV|WI|WY|DC)\b|"
-    r"\b(?:austin|milpitas|san\s+francisco|new\s+york|nyc|seattle|boston|chicago|"
-    r"los\s+angeles|san\s+jose|mountain\s+view|palo\s+alto|sunnyvale|santa\s+clara|"
-    r"denver|atlanta|dallas|houston|miami|philadelphia|pittsburgh|raleigh|durham)\b)",
+    r"\b(?:washington\s*,?\s*d\.?c\.?|arlington|alexandria|austin|milpitas|san\s+francisco|sf\s+hq|bay\s+area|"
+    r"new\s+york|nyc|seattle|boston|chicago|los\s+angeles|san\s+jose|mountain\s+view|palo\s+alto|"
+    r"sunnyvale|santa\s+clara|denver|atlanta|dallas|houston|miami|philadelphia|pittsburgh|raleigh|durham|menlo\s+park|redwood\s+city)\b)",
     re.IGNORECASE,
 )
+
+
+def _choices_are_office_locations(choices: Optional[List[str]]) -> bool:
+    """Return True if offered choices are geographic office/city/remote options (not Yes/No)."""
+    if not choices:
+        return False
+    clean = [str(c).strip() for c in choices if str(c).strip()]
+    if not clean:
+        return False
+    # If choices are Yes/No boolean responses, not an office-location picker
+    if _has_boolean_choices(clean):
+        return False
+    geo_hits = sum(
+        1 for c in clean
+        if _US_OPTION_RE.search(c) or _NON_US_COUNTRY_RE.search(c) or re.search(r"\bremote\b", c, re.IGNORECASE)
+    )
+    return geo_hits > 0
+
+
+def is_office_location_choice_question(question: str, choices: Optional[List[str]] = None) -> bool:
+    """
+    True when the question asks which office location(s) / hub(s) the candidate is open to
+    working from or prefers, AND the offered choices are physical office cities/remote options
+    (NOT a 'currently live within 50 miles' proximity question).
+    """
+    if not question or not choices:
+        return False
+    q = question.strip()
+    q_low = q.lower()
+    # Never hijack pure current-residence / 50-mile proximity / opportunity-location Rule 4 checks
+    if any(re.search(pat, q_low, re.IGNORECASE) for pat in PROXIMITY_50_MILES_PATTERNS):
+        return False
+    if any(re.search(pat, q_low, re.IGNORECASE) for pat in RESIDENTIAL_RESIDENCE_PATTERNS):
+        return False
+    if re.search(r"\b(?:which\s+location\s+are\s+you\s+applying\s+for|opportunity\s*location|opportunitylocationid)\b", q_low):
+        return False
+    if not _choices_are_office_locations(choices):
+        return False
+    if _OFFICE_PREF_RE.search(q):
+        return True
+    # General cue: question asks about office/location/hub/city selection + choices are geographic cities
+    if re.search(
+        r"\b(?:office\s+locations?|which\s+(?:office|location|city|hub)|open\s+to\s+working\s+from|"
+        r"working\s+from\s+(?:which|one\s+of)|preferred\s+location|work\s+location|select\s+all\s+that\s+apply)\b",
+        q_low,
+    ) and re.search(r"\b(?:office|location|hub|city|cities|work(?:ing)?\s+from)\b", q_low):
+        return True
+    return False
+
+
+def solve_office_preference_multi(
+    question: str,
+    choices: Optional[List[str]] = None,
+) -> Optional[List[str]]:
+    """
+    General profile-driven multi-select office-location rule (candidate lives in Washington, DC
+    and is willing to relocate anywhere in the United States, NEVER outside the US).
+    - For 'Select all that apply' / 'which office locations would you be open to working from':
+      selects ALL US offices (DC metro first, then US Remote, then other US offices) and NEVER
+      selects any non-US / international office (Dubai, London, Amsterdam, Remote Canada, etc.).
+    - For single-preference prompts (e.g. 'Preferred Location'): picks the highest-priority single
+      option (DC metro -> US Remote -> first US office).
+    - Returns None if ONLY non-US offices are offered (preserves safe-halt).
+    """
+    if not is_office_location_choice_question(question, choices):
+        return None
+    clean = [str(c).strip() for c in (choices or []) if str(c).strip()]
+    if not clean:
+        return None
+
+    dc_opts: List[str] = []
+    us_remote_opts: List[str] = []
+    us_office_opts: List[str] = []
+
+    for c in clean:
+        c_low = c.lower()
+        # Hard exclusion: NEVER pick any non-US office or non-US remote (e.g. "Remote Canada", "London Office", "Dubai, UAE")
+        if _NON_US_COUNTRY_RE.search(c):
+            continue
+        is_wa_state = any(w in c_low for w in ("seattle", "washington state", "bellevue", "redmond"))
+        if not is_wa_state and any(dc in c_low for dc in DC_METRO_KEYWORDS):
+            dc_opts.append(c)
+        elif re.search(r"^(?:remote|remote\s*(?:-|\(|,)?\s*(?:u\.?s\.?a?\.?|united\s+states)\)?|(?:u\.?s\.?a?\.?|united\s+states)\s*remote)$", c, re.IGNORECASE):
+            us_remote_opts.append(c)
+        elif _US_OPTION_RE.search(c):
+            us_office_opts.append(c)
+
+    all_us = dc_opts + us_remote_opts + us_office_opts
+    if not all_us:
+        return None
+
+    q_low = question.lower()
+    is_select_all = bool(
+        re.search(r"\b(?:select\s+all|check\s+all|all\s+that\s+apply|open\s+to\s+working\s+from|multiple\s+locations|locations?\s+would\s+you\s+be\s+open)\b", q_low)
+    )
+    if is_select_all:
+        return all_us
+    # Single-preference prompt: DC metro -> US Remote -> first US office
+    return [all_us[0]]
 
 
 def solve_office_preference_question(
@@ -1050,35 +1163,9 @@ def solve_office_preference_question(
       3. US office (excluding non-US countries)
       4. None if only non-US offices are offered (preserves safe-halt)
     """
-    if not question or not choices:
-        return None
-    if not _OFFICE_PREF_RE.search(question.strip()):
-        return None
-
-    clean = [str(c).strip() for c in choices if str(c).strip()]
-    if not clean:
-        return None
-
-    # 1. DC metro office first
-    for c in clean:
-        c_low = c.lower()
-        if any(w in c_low for w in ("seattle", "washington state", "bellevue", "redmond")):
-            continue
-        if any(dc in c_low for dc in DC_METRO_KEYWORDS):
-            return c
-
-    # 2. Remote / US Remote
-    for c in clean:
-        if re.search(r"^(?:remote|remote\s*(?:-|\()?\s*u\.?s\.?a?\.?\)?|u\.?s\.?a?\.?\s*remote)$", c, re.IGNORECASE):
-            return c
-
-    # 3. Any US office (never select a non-US country)
-    for c in clean:
-        if _NON_US_COUNTRY_RE.search(c):
-            continue
-        if _US_OPTION_RE.search(c):
-            return c
-
+    selected = solve_office_preference_multi(question, choices)
+    if selected:
+        return selected[0]
     return None
 
 
@@ -1107,8 +1194,14 @@ def is_current_location_or_proximity_question(question: str, choices: Optional[L
     if is_relocation_assistance_question(q) or is_relocation_timing_question(q):
         return False
 
-    # If it is a willingness question, it is NOT current-location proximity
-    if re.search(r"\b(?:willing\s*to\s*relocate|open\s*to\s*relocat|would\s*you\s*relocate|local\s*to\s*or\s*willing)\b", q, re.IGNORECASE):
+    # If it is a willingness question (or choices express willingness to work in office), it is NOT current-location proximity
+    if re.search(r"\b(?:willing\s*to\s*relocate|open\s*to\s*relocat|would\s*you\s*relocate|local\s*to\s*or\s*willing|(?:able|willing)\s+(?:and\s+willing\s+)?to\s+work\s+in\s+(?:the\s+|our\s+)?office)\b", q, re.IGNORECASE):
+        return False
+    if choices and any(re.search(r"able\s+and\s+willing\s+to\s+work\s+in\s+(?:the\s+|our\s+)?office|willing\s+to\s+relocate", str(c), re.IGNORECASE) for c in choices):
+        return False
+
+    # If it is an office-location preference / "open to working from" picker, defer to office-preference solver
+    if is_office_location_choice_question(q, choices):
         return False
 
     # Check proximity / 50-miles patterns
@@ -1140,6 +1233,10 @@ def is_relocation_willingness_question(question: str, choices: Optional[List[str
     if is_relocation_assistance_question(q) or is_relocation_timing_question(q) or is_remote_willingness_question(q):
         return False
 
+    # Never hijack geographic office-location pickers (e.g. Brainco 'Which of our office locations...' -> ['San Francisco, CA'])
+    if is_office_location_choice_question(q, choices) or (choices and _choices_are_office_locations(choices)):
+        return False
+
     # Exclude current-location / proximity questions (which are answered from DC profile or halt)
     if is_current_location_or_proximity_question(q, choices):
         return False
@@ -1147,6 +1244,9 @@ def is_relocation_willingness_question(question: str, choices: Optional[List[str
     # Pure residential check
     if any(re.search(pat, q, re.IGNORECASE) for pat in RESIDENTIAL_RESIDENCE_PATTERNS):
         return False
+
+    if choices and any(re.search(r"able\s+and\s+willing\s+to\s+work\s+in\s+(?:the\s+|our\s+)?office", str(c), re.IGNORECASE) for c in choices):
+        return True
 
     return any(re.search(pat, q, re.IGNORECASE) for pat in RELOCATION_WILLINGNESS_PATTERNS)
 

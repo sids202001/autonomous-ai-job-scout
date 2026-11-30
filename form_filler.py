@@ -57,6 +57,9 @@ from app.services.form_guards import (
     is_travel_decision_question,
     solve_canonical_screening_question,
     solve_education_enrollment_question,
+    is_office_location_choice_question,
+    solve_office_preference_question,
+    solve_office_preference_multi,
     is_conditional_followup_question,
     solve_conditional_followup,
     is_essay_or_subjective_question,
@@ -2686,9 +2689,12 @@ class DeterministicEngine:
                 "the massive-scale infrastructure challenges at OpenAI."
             )
 
-        # If a select has exactly 1 available choice (e.g. ['Thank you'], ['I acknowledge...']), select it
+        # If a select has exactly 1 available acknowledgement choice (e.g. ['Thank you'], ['I acknowledge...']), select it.
+        # NEVER blindly return arbitrary 1-element choices (prevents checking non-US offices or 'Still Student?' checkboxes).
         if choices and len(choices) == 1:
-            return choices[0]
+            c0_low = str(choices[0]).strip().lower()
+            if re.match(r"^(?:thank\s+you|i\s+(?:acknowledge|understand|agree|confirm|certify)|confirmed|acknowledged)\b", c0_low):
+                return choices[0]
 
         # --- Additional Information / Comments ---
         if re.search(r"^(additional\s*(information|comments|notes)|anything\s*else(\s*you('?d|\s*would)\s*like.*share)?)$", q, re.IGNORECASE):
@@ -2967,7 +2973,7 @@ class DeterministicEngine:
                         return c
             return school_val
 
-        if re.search(r"\b(degree|highest\s*level\s*of\s*education|education\s*level|highest\s*degree|degree\s*(?:earned|obtained|type))\b", q, re.IGNORECASE):
+        if re.search(r"\b(degree|highest\s*level\s*of\s*education|education\s*level|highest\s*degree|degree\s*(?:earned|obtained|type))\b", q, re.IGNORECASE) and not re.search(r"\b(?:currently\s+(?:pursuing|enrolled|attending)|current\s+education(?:al)?\s+status|education(?:al)?\s+status)\b", q, re.IGNORECASE):
             if choices:
                 deg = _pick([degree_val.lower(), "master's degree", "master of science", "master", "m.s.", "ms", "graduate", "post-graduate", "postgraduate"], choices) or _pick(["bachelor's degree", "bachelor", "undergraduate"], choices)
                 if deg:
@@ -3395,7 +3401,7 @@ class DeterministicEngine:
             return "None of the above"
 
         # --- Education / Degree / University / GPA ---
-        if re.search(r"(highest.*(?:degree|education|qualification)|level\s*of\s*education|degree\s*(?:earned|obtained|type))", q, re.IGNORECASE):
+        if re.search(r"(highest.*(?:degree|education|qualification)|level\s*of\s*education|degree\s*(?:earned|obtained|type))", q, re.IGNORECASE) and not re.search(r"\b(?:currently\s+(?:pursuing|enrolled|attending)|current\s+education(?:al)?\s+status|education(?:al)?\s+status)\b", q, re.IGNORECASE):
             if choices:
                 return _pick([degree_val.lower(), "master", "m.s.", "ms", "graduate", "postgraduate"], choices) or _pick(["bachelor", "b.s.", "bs", "undergraduate"], choices) or choices[0]
             return degree_val
@@ -3459,6 +3465,21 @@ class DeterministicEngine:
                     return write_grounded_open_answer(raw_question, is_required=is_required)
             except ImportError:
                 pass
+
+        # --- Citation-Verified Closed-World Q&A (Tier 1 Deterministic Semantic Classes) ---
+        try:
+            from app.services.closed_world_qa import solve_closed_world
+            cw_res = solve_closed_world(
+                raw_question,
+                choices=choices,
+                profile=profile,
+                is_required=is_required,
+                allow_llm=False,
+            )
+            if cw_res is not None and cw_res.answer:
+                return cw_res.answer
+        except Exception as cw_err:
+            logger.debug(f"closed_world_qa tier1 notice: {cw_err}")
 
         # --- Fallback to Universal COMMON_FIELDS & Learned Fields Registry ---
         try:
@@ -3762,12 +3783,27 @@ class GeminiSolver:
             except ImportError:
                 pass
 
-        # R1 (NO GUESSING): Never invent answers with LLM or fallback to first option / Yes.
-        # Only allow deterministic profile-grounded choice resolution via DynamicResumeEngine (which returns None if unmapped).
+        # R1 (NO GUESSING): Never invent answers with unverified LLM or fallback to first option / Yes.
+        # First allow deterministic profile-grounded choice resolution via DynamicResumeEngine.
         if choices:
             grounded = DynamicResumeEngine.answer_choices(question, choices)
             if grounded:
                 return self._format_and_match(grounded, choices, field_type)
+
+        # Citation-Verified Closed-World Q&A Layer (Tier 1 semantic classes + Tier 2 verified LLM):
+        # Strictly requires valid profile.json/resume citations and exact choice matching; fails closed -> None.
+        try:
+            from app.services.closed_world_qa import solve_closed_world
+            cw_res = solve_closed_world(
+                question,
+                choices=choices,
+                is_required=is_required,
+                allow_llm=True,
+            )
+            if cw_res is not None and cw_res.answer:
+                return cw_res.answer
+        except Exception as cw_err:
+            logger.debug(f"closed_world_qa fallback error: {cw_err}")
 
         # Standing rule (Nov 25): Non-required fields that the bot does not know -> SKIP (leave blank, do not halt).
         if not is_required:
@@ -5742,6 +5778,8 @@ class HybridATSFormFiller:
         # 2. Resume upload + parser settle time
         await upload_resume(target)
         await asyncio.sleep(2.0)
+        # 2.5 Structured Education History section (School autocomplete, Degree, Field of Study, Start/End dates)
+        await self._ashby_education_history(target)
         # 3. Autocomplete comboboxes (Location, How did you hear, Degree, etc.)
         await self._ashby_autocompletes(target)
         # 4. All text inputs
@@ -5774,6 +5812,113 @@ class HybridATSFormFiller:
                 if await self._safe_fill(t, p_sel, phone_val):
                     break
 
+    async def _ashby_education_history(self, t):
+        """Fill Ashby structured Education History blocks (School combobox, Degree, Field of Study, Start/End Month & Year, uncheck Still Student?)."""
+        edu_list = self.edu if isinstance(self.edu, list) and self.edu else []
+        edu = edu_list[0] if (edu_list and isinstance(edu_list[0], dict)) else {}
+        if not edu:
+            return
+        school_val = edu.get("school", "George Mason University")
+        degree_val = edu.get("degree", "Master's Degree")
+        major_val = edu.get("discipline") or edu.get("major", "Information Systems")
+        start_month = edu.get("start_month", "January")
+        start_year = str(edu.get("start_year", "2023"))
+        end_month = edu.get("end_month", "May")
+        end_year = str(edu.get("end_year", "2024"))
+        is_current_edu = bool(edu.get("is_current", False))
+
+        # Locate Ashby Education History section (if present on page)
+        edu_sections = await t.locator(
+            ':is(.ashby-application-form-field-entry, fieldset, section, div):has(input[placeholder*="Search schools" i]), '
+            ':is(.ashby-application-form-field-entry, fieldset, section, div):has-text("Education History"):has(input[placeholder*="school" i])'
+        ).all()
+        if not edu_sections:
+            return
+
+        # Pick the innermost education container that holds the school input
+        sec = edu_sections[-1]
+        try:
+            # 1. School autocomplete ("Search schools...")
+            sch_inp = sec.locator('input[placeholder*="school" i], input[aria-label*="school" i]').first
+            if await sch_inp.count() > 0 and not (await sch_inp.input_value() or "").strip():
+                await sch_inp.scroll_into_view_if_needed()
+                await sch_inp.click(force=True)
+                await sch_inp.evaluate("el => { el.value=''; el.dispatchEvent(new Event('input',{bubbles:true})); }")
+                await sch_inp.press_sequentially(school_val, delay=40)
+                await asyncio.sleep(0.9)
+                popups = t.locator('.ashby-application-form-input-autocomplete-popup [role="option"], [role="listbox"] [role="option"], [role="option"]')
+                cnt = await popups.count()
+                picked = False
+                for i in range(cnt):
+                    txt = (await popups.nth(i).text_content() or "").strip()
+                    if school_val.lower() in txt.lower() or "george mason" in txt.lower():
+                        await popups.nth(i).click(force=True)
+                        logger.info(f"Ashby Education History [School] → {txt}")
+                        self._fields_filled_this_pass += 1
+                        picked = True
+                        break
+                if not picked and cnt > 0:
+                    await popups.first.click(force=True)
+                    logger.info(f"Ashby Education History [School] → first match")
+                    self._fields_filled_this_pass += 1
+                await asyncio.sleep(0.4)
+
+            # 2. Degree & Field of Study inputs
+            deg_inp = sec.locator('input[name*="degree" i], input[placeholder*="degree" i], input[aria-label*="degree" i]').first
+            if await deg_inp.count() > 0 and not (await deg_inp.input_value() or "").strip():
+                await deg_inp.fill(degree_val)
+                self._fields_filled_this_pass += 1
+            maj_inp = sec.locator('input[name*="field" i], input[name*="major" i], input[placeholder*="field of study" i], input[aria-label*="field of study" i]').first
+            if await maj_inp.count() > 0 and not (await maj_inp.input_value() or "").strip():
+                await maj_inp.fill(major_val)
+                self._fields_filled_this_pass += 1
+
+            # 3. Start Date / End Date Month & Year dropdowns (native <select> or comboboxes)
+            date_sels = await sec.locator('select').all()
+            month_idx = 0
+            year_idx = 0
+            for sel in date_sels:
+                try:
+                    opts_els = await sel.locator('option').all()
+                    opts = [(await o.text_content() or "").strip() for o in opts_els]
+                    opts_low = [o.lower() for o in opts]
+                    is_month = any(m in opts_low for m in ("january", "february", "jan", "may", "august"))
+                    is_year = any(y in opts for y in ("2023", "2024", "2022"))
+                    if is_month:
+                        target_m = start_month if month_idx == 0 else end_month
+                        month_idx += 1
+                        for o in opts:
+                            if o.lower().startswith(target_m[:3].lower()):
+                                await sel.select_option(label=o)
+                                self._fields_filled_this_pass += 1
+                                break
+                    elif is_year:
+                        target_y = start_year if year_idx == 0 else end_year
+                        year_idx += 1
+                        if target_y in opts:
+                            await sel.select_option(label=target_y)
+                            self._fields_filled_this_pass += 1
+                except Exception:
+                    pass
+
+            # 4. Ensure "Still Student?" checkbox matches is_current_edu (False -> UNCHECKED)
+            if not is_current_edu:
+                still_cbs = await sec.locator('input[type="checkbox"]').all()
+                for scb in still_cbs:
+                    try:
+                        lbl_t = await scb.evaluate('''el => {
+                            const l = (el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null) || el.closest("label") || el.parentElement;
+                            return l ? (l.innerText || "").trim().toLowerCase() : "";
+                        }''')
+                        if any(k in lbl_t for k in ("still student", "currently enrolled", "current student", "currently attending")):
+                            if await scb.is_checked():
+                                await scb.uncheck(force=True)
+                                logger.info("Ashby Education History: unchecked 'Still Student?' per profile.json (is_current=false)")
+                    except Exception:
+                        pass
+        except Exception as edu_err:
+            logger.debug(f"Ashby Education History handler notice: {edu_err}")
+
     async def _ashby_autocompletes(self, t):
         """Handle all Ashby autocomplete comboboxes: location, referral source, degree, etc."""
         autocompletes = await t.locator(
@@ -5788,15 +5933,23 @@ class HybridATSFormFiller:
                 if curr_val:
                     continue
 
-                # Extract label via DOM traversal
-                label = await inp.evaluate('''el => {
+                # Extract immediate field label first (avoids outer section headers like "Education History" shadowing "School")
+                label = await inp.evaluate(r'''el => {
+                    if (el.id) {
+                        const lf = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                        if (lf && lf.innerText.trim()) return lf.innerText.trim();
+                    }
+                    const aria = (el.getAttribute("aria-label") || "").trim();
+                    if (aria) return aria;
+                    const ph = (el.getAttribute("placeholder") || "").trim();
+                    if (/search\s+schools?/i.test(ph)) return "School";
                     let card = el.closest(".ashby-application-form-field-entry, .field-entry, fieldset, .application-question") || el.parentElement;
                     while (card && card !== document.body) {
                         let l = card.querySelector("label, legend, .ashby-application-form-question-title, [class*='label'], [class*='Title']");
                         if (l && l.innerText.trim()) return l.innerText.trim();
                         card = card.parentElement;
                     }
-                    return el.getAttribute("aria-label") || el.placeholder || "";
+                    return ph || "";
                 }''')
                 label_clean = re.sub(r'[✱*]', '', label).strip()
                 q_low = label_clean.lower()
@@ -5896,12 +6049,11 @@ class HybridATSFormFiller:
 
                 best_choice = None
                 if raw_choices:
-                    best_choice = DeterministicEngine.solve(
+                    best_choice = self._solve_field(
                         label_clean,
                         raw_choices,
+                        "select",
                         is_required=is_req,
-                        parent_question=self._last_question,
-                        parent_answer=self._last_answer,
                     )
 
                 # 2. If no direct match from open menu, determine search text and filter
@@ -6233,11 +6385,25 @@ class HybridATSFormFiller:
                 logger.debug(f"Ashby radio error: {e}")
 
     async def _ashby_checkboxes(self, t):
-        """Unified generic checkbox selection for Ashby via select_matching_option."""
+        """
+        Unified grouped checkbox selection for Ashby:
+        - Groups checkboxes by their enclosing field card so multi-select questions (like office locations)
+          are evaluated with ALL offered options together (never one-by-one as a 1-element list!).
+        - Never checks 'Still Student?' / 'Currently enrolled' checkboxes when profile is_current=False.
+        - For single standalone attestation/consent checkboxes where the inner <input> has no sibling text
+          (e.g. Sierra's values attestation), uses the readable card question text instead of throwing
+          OPTION_LABEL_UNREADABLE, and checks ONLY on affirmative solver response.
+        """
         cbs = await t.locator('input[type="checkbox"], [role="checkbox"], button[role="checkbox"]').all()
-        for cb in cbs:
+        if not cbs:
+            return
+
+        # Group checkboxes by their field card
+        card_groups: Dict[str, List[Dict[str, Any]]] = {}
+        card_order: List[str] = []
+
+        for idx, cb in enumerate(cbs):
             try:
-                # 1. Skip if this checkbox belongs to an Ashby Yes/No toggle
                 is_yesno = await cb.evaluate('''el => {
                     return !!el.closest(".ashby-application-form-input-yesno, [class*='yesno'], .ashby-application-form-field-entry:has(button[data-option='yes'])");
                 }''')
@@ -6247,51 +6413,151 @@ class HybridATSFormFiller:
                 card = cb.locator('xpath=ancestor::*[contains(@class, "field-entry") or contains(@class, "fieldEntry") or self::fieldset or contains(@class, "application-question")][1]').first
                 info = await cb.evaluate('''el => {
                     let cid = el.id || "";
-                    let lblEl = (cid ? document.querySelector(`label[for="${CSS.escape(cid)}"]`) : null) 
-                                || el.closest("label") 
+                    let lblEl = (cid ? document.querySelector(`label[for="${CSS.escape(cid)}"]`) : null)
+                                || el.closest("label")
                                 || el.closest(".ashby-application-form-input-checkbox-group-option")
                                 || el.parentElement;
-                    let optText = lblEl ? lblEl.innerText.trim() : (el.getAttribute("aria-label") || "").trim();
-                    let fe = el.closest(".ashby-application-form-field-entry, [class*='field-entry'], [class*='fieldEntry'], .ashby-application-form-field, fieldset");
+                    let optText = lblEl ? (lblEl.innerText || "").trim() : (el.getAttribute("aria-label") || "").trim();
+                    let fe = el.closest(".ashby-application-form-field-entry, [class*='field-entry'], [class*='fieldEntry'], .ashby-application-form-field, fieldset, .application-question");
                     let qEl = fe ? fe.querySelector("label, [class*='title'], [class*='Title'], legend") : null;
-                    let qText = qEl ? qEl.innerText.trim() : (fe ? fe.innerText.split(String.fromCharCode(10))[0].trim() : optText);
+                    let qText = qEl ? (qEl.innerText || "").trim() : (fe ? (fe.innerText || "").split(String.fromCharCode(10))[0].trim() : optText);
+                    // Clean trailing asterisks
+                    let qClean = (qText || "").replace(/[✱*]/g, "").trim();
                     let isChecked = el.tagName.toLowerCase() === "input" ? el.checked : (el.getAttribute("aria-checked") === "true" || el.getAttribute("aria-pressed") === "true");
-                    return { option: optText, question: qText, checked: isChecked, outer: el.outerHTML.slice(0, 300) };
+                    let cardKey = fe ? (fe.id || fe.getAttribute("data-field-entry-id") || qClean || fe.innerText.slice(0, 80)) : ("standalone_" + (cid || Math.random()));
+                    let isReq = Boolean(
+                        el.required || el.getAttribute("aria-required") === "true" ||
+                        (fe && (fe.classList.contains("required") || fe.querySelector("[required], [aria-required='true'], .required, [class*='asterisk']") || (qText || "").includes("*") || (qText || "").includes("✱")))
+                    );
+                    return { option: optText, question: qClean, checked: isChecked, outer: el.outerHTML.slice(0, 300), cardKey: cardKey, required: isReq };
                 }''')
-                if info["checked"]:
+
+                # Guard: NEVER check 'Still Student?' / 'Currently enrolled' checkboxes when candidate graduated
+                opt_low = (info.get("option") or "").lower()
+                if any(k in opt_low for k in ("still student", "currently enrolled", "current student", "currently attending")):
+                    edu_list = self.edu if isinstance(self.edu, list) else []
+                    is_curr = any(isinstance(e, dict) and bool(e.get("is_current", False)) for e in edu_list)
+                    if not is_curr:
+                        if info.get("checked"):
+                            try:
+                                await cb.uncheck(force=True)
+                            except Exception:
+                                pass
+                        continue
+
+                ckey = info["cardKey"]
+                if ckey not in card_groups:
+                    card_groups[ckey] = []
+                    card_order.append(ckey)
+                card_groups[ckey].append({"cb": cb, "card": card, "info": info})
+            except Exception as e:
+                if isinstance(e, FormHaltException):
+                    raise
+                logger.debug(f"Ashby checkbox grouping error: {e}")
+
+        for ckey in card_order:
+            items = card_groups[ckey]
+            if not items:
+                continue
+            try:
+                q_text = items[0]["info"]["question"]
+                is_req = any(it["info"]["required"] for it in items)
+                card = items[0]["card"]
+                card_loc = card if await card.count() > 0 else None
+
+                # --- CASE A: Standalone single checkbox (e.g. Sierra values attestation OR single-office checkbox like Brainco ['San Francisco, CA']) ---
+                if len(items) == 1:
+                    it = items[0]
+                    info = it["info"]
+                    if info["checked"]:
+                        continue
+                    # A1. Single-option office-location checkbox (e.g. Brainco: "Which of our office locations..." -> ['San Francisco, CA'])
+                    if info["option"] and is_office_location_choice_question(q_text, [info["option"]]):
+                        targets = solve_office_preference_multi(q_text, [info["option"]])
+                        if targets:
+                            cb = it["cb"]
+                            try:
+                                await cb.scroll_into_view_if_needed()
+                                await cb.check(force=True)
+                            except Exception:
+                                await cb.evaluate("el => { if (!el.checked) { el.click(); el.dispatchEvent(new Event('change', { bubbles: true })); } }")
+                            self._fields_filled_this_pass += 1
+                            self.populated_fields.append({"portal": "Ashby", "type": "checkbox", "label": q_text, "value": info["option"]})
+                            self._record_answered(q_text, info["option"])
+                        elif is_req:
+                            raise FormHaltException(
+                                "HUB_NOT_NEAR_RESIDENCE",
+                                f"Office location question '{q_text}' offers no US or US-Remote office among {[info['option']]}.",
+                                question=q_text,
+                                choices=[info["option"]],
+                            )
+                        continue
+
+                    effective_label = info["option"] or info["question"]
+                    if not effective_label:
+                        raise FormHaltException(
+                            "OPTION_LABEL_UNREADABLE",
+                            f"Checkbox option label unreadable for '{info['question']}'. Raw outer HTML: {info.get('outer')}",
+                            question=info["question"],
+                        )
+                    # Evaluate standalone checkbox as a Yes/No decision on the readable statement
+                    ans = self._solve_field(effective_label, ["Yes", "No"], "checkbox", is_required=is_req)
+                    if ans and re.match(r"^(?:yes|true|i\s+(?:confirm|agree|acknowledge|certify)|confirm|agree|acknowledge|checked)\b", str(ans).strip(), re.IGNORECASE):
+                        cb = it["cb"]
+                        try:
+                            await cb.scroll_into_view_if_needed()
+                            await cb.check(force=True)
+                        except Exception:
+                            await cb.evaluate("el => { if (!el.checked) { el.click(); el.dispatchEvent(new Event('change', { bubbles: true })); } }")
+                        self._fields_filled_this_pass += 1
+                        self.populated_fields.append({"portal": "Ashby", "type": "checkbox", "label": effective_label, "value": "checked"})
+                        self._record_answered(effective_label, "Yes")
                     continue
 
-                if not info["option"]:
+                # --- CASE B: Multi-checkbox group (>=2 options in same field card) ---
+                unreadable = [it for it in items if not it["info"]["option"]]
+                if unreadable:
                     raise FormHaltException(
                         "OPTION_LABEL_UNREADABLE",
-                        f"Checkbox option label unreadable for '{info['question']}'. Raw outer HTML: {info.get('outer')}",
-                        question=info["question"],
+                        f"Checkbox option label unreadable for '{q_text}'. Raw outer HTML: {unreadable[0]['info'].get('outer')}",
+                        question=q_text,
                     )
+                all_opts = [it["info"]["option"] for it in items]
 
-                is_req = await cb.evaluate('''el => {
-                    if (el.required || el.getAttribute("aria-required") === "true") return true;
-                    const fe = el.closest(".ashby-application-form-field-entry, [class*='field-entry'], [class*='fieldEntry'], fieldset");
-                    if (fe) {
-                        if (fe.classList.contains("required") || fe.querySelector("[required], [aria-required='true'], .required, [class*='asterisk']")) return true;
-                        const qEl = fe.querySelector("label, [class*='title'], [class*='Title'], legend");
-                        const t = (qEl ? qEl.innerText : fe.innerText.split('\\n')[0]) || "";
-                        if (t.includes("*") || t.includes("✱")) return true;
-                    }
-                    return false;
-                }''')
-                ans = DeterministicEngine.solve(
-                    info["question"],
-                    [info["option"]],
-                    is_required=is_req,
-                    parent_question=self._last_question,
-                    parent_answer=self._last_answer,
-                ) or DeterministicEngine.solve(info["option"], is_required=is_req)
+                # Skip if already answered
+                if any(it["info"]["checked"] for it in items):
+                    continue
+
+                # B1. Multi-select office location rule (selects ONLY US / DC / US Remote options — NEVER Dubai/London!)
+                if is_office_location_choice_question(q_text, all_opts):
+                    targets = solve_office_preference_multi(q_text, all_opts)
+                    if not targets:
+                        if is_req:
+                            raise FormHaltException(
+                                "HUB_NOT_NEAR_RESIDENCE",
+                                f"Office location question '{q_text}' offers no US or US-Remote office among {all_opts}.",
+                                question=q_text,
+                                choices=all_opts,
+                            )
+                        continue
+                    for tgt in targets:
+                        ok = await select_matching_option(t, q_text, tgt, field_type="checkbox", card_locator=card_loc)
+                        if ok:
+                            self._fields_filled_this_pass += 1
+                            self.populated_fields.append({"portal": "Ashby", "type": "checkbox", "label": q_text, "value": tgt})
+                    self._record_answered(q_text, ", ".join(targets))
+                    continue
+
+                # B2. General multi-checkbox solver (passes FULL option list together!)
+                ans = self._solve_field(q_text, all_opts, "checkbox", is_required=is_req)
                 if ans:
-                    ok = await select_matching_option(t, info["question"], ans, field_type="checkbox", card_locator=card if await card.count() > 0 else None)
+                    ok = await select_matching_option(t, q_text, ans, field_type="checkbox", card_locator=card_loc)
                     if ok:
                         self._fields_filled_this_pass += 1
-                        self.populated_fields.append({"portal": "Ashby", "type": "checkbox", "label": info["option"], "value": "checked"})
-                        self._record_answered(info["question"], ans)
+                        self.populated_fields.append({"portal": "Ashby", "type": "checkbox", "label": q_text, "value": ans})
+                        self._record_answered(q_text, ans)
+                elif is_req:
+                    self.unanswered_fields.append({"portal": "Ashby", "type": "checkbox", "label": q_text, "choices": all_opts})
             except Exception as e:
                 if isinstance(e, FormHaltException):
                     raise

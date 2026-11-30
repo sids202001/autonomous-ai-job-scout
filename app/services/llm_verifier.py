@@ -462,13 +462,24 @@ async def llm_pre_submit_audit(
                         issues.append(f"Field '{f['label']}' contains placeholder text '{val}'")
                     break
 
-        # Track contact fields
-        if "email" in lbl or ftype == "email":
-            found_email = val.lower()
-        if any(k in lbl for k in ["full name", "legal name", "your name"]):
-            found_name = val.lower()
-        if "phone" in lbl or ftype == "tel":
-            found_phone = val
+        # Track contact fields ONLY from actual text/email/tel inputs (never SMS/communication consent radios or checkboxes!)
+        is_text_like = ftype in ("text", "email", "tel", "") and f.get("tag", "input") not in ("select", "toggle")
+        is_consent_field = bool(
+            re.search(r"\b(?:consent|sms|text\s*message|opt[- ]?in|marketing|receive\s+text|whatsapp|country\s*code|calling\s*code)\b", lbl)
+            or re.search(r"\b(?:consent|text\s*message|sms|yes\s*-|no\s*-)\b", val, re.IGNORECASE)
+        )
+        if is_text_like and not is_consent_field:
+            if ("email" in lbl or ftype == "email") and "@" in val:
+                found_email = val.lower()
+            elif ("email" in lbl or ftype == "email") and not found_email:
+                found_email = val.lower()
+            if any(k in lbl for k in ["full name", "legal name", "your name"]):
+                found_name = val.lower()
+            if ("phone" in lbl or ftype == "tel"):
+                val_digits = re.sub(r"\D", "", val)
+                # Never overwrite a valid phone number (>=7 digits) with a non-phone string
+                if len(val_digits) >= 7 or not found_phone:
+                    found_phone = val
 
         # Required completeness check
         if req:

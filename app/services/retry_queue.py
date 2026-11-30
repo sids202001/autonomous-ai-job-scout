@@ -182,7 +182,14 @@ class RetryQueueManager:
         except Exception as e:
             logger.error(f"Error marking essay digest sent: {e}")
 
-    def can_attempt_role(self, company: str, title: str, url: str = "", current_time: Optional[float] = None) -> Tuple[bool, str, int]:
+    def can_attempt_role(
+        self,
+        company: str,
+        title: str,
+        url: str = "",
+        current_time: Optional[float] = None,
+        allow_in_progress_retry: bool = False,
+    ) -> Tuple[bool, str, int]:
         """
         Check if role is eligible for launch under the Attempt Cap (max 2 tries):
         - If terminal == 1: Blocked (already resolved terminally).
@@ -190,6 +197,8 @@ class RetryQueueManager:
         - If attempt_count == 1:
           - If in 4h cooldown: Blocked until cooldown expires.
           - If cooldown expired: Allowed for single final retry (attempt 2 of 2).
+          - If status == 'retrying': Blocked for external callers, ALLOWED when invoked by
+            the retry worker itself (`allow_in_progress_retry=True`) to prevent retry-lock self-abort.
         - If attempt_count == 0: Allowed for initial attempt (attempt 1 of 2).
         """
         role_key = self.make_role_key(company, title, url)
@@ -241,6 +250,8 @@ class RetryQueueManager:
                             else:
                                 return True, "ELIGIBLE_RETRY: 4-hour cooldown elapsed. Proceeding with single final retry attempt (2/2).", 2
                         elif q_status == "retrying":
+                            if allow_in_progress_retry:
+                                return True, "ELIGIBLE_RETRY_WORKER: Retry worker owns active lock. Proceeding with final retry attempt (2/2).", 2
                             return False, "RETRY_IN_PROGRESS: Retry attempt is already running.", 1
                         elif q_status == "resolved":
                             return False, "RETRY_RESOLVED: Retry already completed.", 2
@@ -493,6 +504,89 @@ class RetryQueueManager:
                 conn.commit()
         except Exception as e:
             logger.error(f"Error marking retry resolved: {e}")
+
+    def reset_retry_to_pending(self, queue_id: str, delay_seconds: float = 0.0, current_time: Optional[float] = None):
+        """Return an in-progress retry back to 'pending' (e.g. if postponed before launch)."""
+        now = current_time if current_time is not None else time.time()
+        try:
+            with self._get_conn() as conn:
+                if delay_seconds > 0:
+                    conn.execute(
+                        "UPDATE retry_queue SET status = 'pending', retry_after = ? WHERE queue_id = ?",
+                        (now + delay_seconds, queue_id),
+                    )
+                else:
+                    conn.execute("UPDATE retry_queue SET status = 'pending' WHERE queue_id = ?", (queue_id,))
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error resetting retry to pending: {e}")
+
+    def recover_stranded_retries(
+        self,
+        max_age_days: int = 7,
+        stale_retrying_seconds: int = 1800,
+        current_time: Optional[float] = None,
+    ) -> int:
+        """
+        Self-healing recovery for stranded retry state:
+        1. Resets any retry_queue row stuck in status='retrying' past stale_retrying_seconds back to 'pending'.
+        2. Re-enqueues any role_attempts row stranded at attempt_count=1, terminal=0,
+           last_status='QUEUED_FOR_RETRY' (within max_age_days) that is missing from retry_queue
+           (e.g. after a crash or prior retry-lock self-abort like Graphcore on Nov 26).
+        Returns the total number of recovered items.
+        """
+        now = current_time if current_time is not None else time.time()
+        cutoff_iso = (datetime.fromtimestamp(now, tz=timezone.utc) - timedelta(days=max_age_days)).isoformat()
+        recovered = 0
+        try:
+            with self._get_conn() as conn:
+                conn.row_factory = sqlite3.Row
+                cur = conn.cursor()
+
+                # 1. Unstick stale 'retrying' locks
+                cur.execute(
+                    "SELECT queue_id, retry_after FROM retry_queue WHERE status = 'retrying' AND retry_after <= ?",
+                    (now - stale_retrying_seconds,),
+                )
+                stale_rows = cur.fetchall()
+                for sr in stale_rows:
+                    cur.execute("UPDATE retry_queue SET status = 'pending' WHERE queue_id = ?", (sr["queue_id"],))
+                    recovered += 1
+
+                # 2. Re-enqueue stranded role_attempts missing from retry_queue
+                cur.execute("""
+                    SELECT ra.role_key, ra.company, ra.title, ra.url, ra.last_attempt_at
+                    FROM role_attempts ra
+                    LEFT JOIN retry_queue rq ON ra.role_key = rq.role_key
+                    WHERE ra.attempt_count = 1
+                      AND ra.terminal = 0
+                      AND ra.last_status = 'QUEUED_FOR_RETRY'
+                      AND ra.last_attempt_at >= ?
+                      AND rq.role_key IS NULL
+                """, (cutoff_iso,))
+                stranded = cur.fetchall()
+                for row in stranded:
+                    rk = row["role_key"]
+                    retry_after = now
+                    if row["last_attempt_at"]:
+                        try:
+                            dt = datetime.fromisoformat(str(row["last_attempt_at"]).replace("Z", "+00:00"))
+                            retry_after = max(dt.timestamp() + RETRY_COOLDOWN_SECONDS, now)
+                        except Exception:
+                            retry_after = now
+                    qid = f"retry_rec_{hashlib.sha256(rk.encode('utf-8')).hexdigest()[:12]}_{int(now)}"
+                    cur.execute("""
+                        INSERT OR IGNORE INTO retry_queue
+                        (queue_id, role_key, company, title, url, chat_id, failed_reason, retry_after, status)
+                        VALUES (?, ?, ?, ?, ?, 0, 'Recovered stranded QUEUED_FOR_RETRY item', ?, 'pending')
+                    """, (qid, rk, row["company"], row["title"], row["url"], retry_after))
+                    recovered += 1
+                    logger.info(f"[RETRY RECOVERY] Re-enqueued stranded role: {row['company']} - '{row['title']}'")
+
+                conn.commit()
+        except Exception as e:
+            logger.error(f"Error recovering stranded retries: {e}")
+        return recovered
 
     def get_role_attempt_info(self, company: str, title: str, url: str = "") -> Optional[Dict[str, Any]]:
         """Retrieve attempt record for a given role."""
