@@ -59,8 +59,8 @@ class Settings:
     HEADLESS: bool = not (os.getenv('DEBUG_HEADED', 'false').lower() == 'true')
 
     # Per-Company Application Cap Configuration
-    MAX_APPLICATIONS_PER_COMPANY: int = int(os.getenv("MAX_APPLICATIONS_PER_COMPANY", "2"))
-    COMPANY_CAP_WINDOW_DAYS: int = int(os.getenv("COMPANY_CAP_WINDOW_DAYS", "180"))
+    MAX_APPLICATIONS_PER_COMPANY: int = int(os.getenv("MAX_APPLICATIONS_PER_COMPANY", "5"))
+    COMPANY_CAP_WINDOW_DAYS: int = int(os.getenv("COMPANY_CAP_WINDOW_DAYS", "14"))
     COMPANY_COOLDOWN_HOURS: int = int(os.getenv("COMPANY_COOLDOWN_HOURS", "1"))
 
     # Anti-Spam Application Limits & Human Pacing Configuration

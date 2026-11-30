@@ -1,6 +1,6 @@
 """
 AutoApply - Per-Company Application Cap Tracker
-Enforces per-company application limits across candidate submission windows (e.g. max 2 applications per 180 days).
+Enforces per-company application limits across candidate submission windows (e.g. max 5 applications per 14 days).
 Tracks and records employer candidate limits (e.g. OpenAI 5 apps per 180 days).
 """
 import os
@@ -348,8 +348,8 @@ class CompanyCapTracker:
                     return True, f"Per-company 1-hour cooldown active for {company} (last application was {mins_ago}m ago; limit is 1 application per company per hour).", 1
 
                 # 3. Check windowed application count
-                window_days = getattr(settings, "COMPANY_CAP_WINDOW_DAYS", 180)
-                max_apps = getattr(settings, "MAX_APPLICATIONS_PER_COMPANY", 2)
+                window_days = getattr(settings, "COMPANY_CAP_WINDOW_DAYS", 14)
+                max_apps = getattr(settings, "MAX_APPLICATIONS_PER_COMPANY", 5)
                 cutoff = (now - timedelta(days=window_days)).isoformat()
 
                 # Match on normalized company name OR same ATS tenant domain
@@ -378,7 +378,7 @@ class CompanyCapTracker:
         now_iso = datetime.now(timezone.utc).isoformat()
 
         status_clean = str(status).strip().lower()
-        # Cap accounting: The 2-per-180-day cap counts ONLY verified submissions.
+        # Cap accounting: The 5-per-14-day cap counts ONLY verified submissions.
         # Forms that died mid-fill, CHALLENGE_BLOCKED, FAILED, or MISSING_INFO must NOT consume cap budget.
         if status_clean != "submitted":
             if "fail" in status_clean or "block" in status_clean or "challenge" in status_clean or "missing" in status_clean or "skip" in status_clean or "unverified" in status_clean:

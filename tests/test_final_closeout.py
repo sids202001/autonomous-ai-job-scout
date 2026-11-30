@@ -185,7 +185,7 @@ class Test4CapNoticeLabel(unittest.IsolatedAsyncioTestCase):
              patch("httpx.AsyncClient.post", new_callable=AsyncMock) as mock_post:
             mock_post.return_value = MagicMock(status_code=200)
 
-            # Standard 2-per-180-days cap alert
+            # Standard 5-per-14-days cap alert
             await send_telegram_alert(
                 job_id="test_stripe_1",
                 alert_type="cap_reached",
@@ -193,7 +193,7 @@ class Test4CapNoticeLabel(unittest.IsolatedAsyncioTestCase):
                 role="Backend Engineer",
                 portal="Lever",
                 job_url="https://jobs.lever.co/stripe/1",
-                details="Per-company cap reached: already applied 2/2 times to Stripe in the last 180 days."
+                details="Per-company cap reached: already applied 5/5 times to Stripe in the last 14 days."
             )
 
             self.assertEqual(mock_post.call_count, 1)
@@ -349,8 +349,8 @@ class Test6DigestDedupeAndReasonUnification(unittest.TestCase):
         self.assertEqual(r2, "UNSUPPORTED: Custom Portal / Workday without public ATS API")
 
         # Company cap
-        r3 = AuditLogger.unify_skip_reason("Per-company cap reached: already applied 2/2 times to Stripe in the last 180 days.")
-        self.assertEqual(r3, "COMPANY_CAP: Per-company cap reached: already applied 2/2 times to Stripe in the last 180 days.")
+        r3 = AuditLogger.unify_skip_reason("Per-company cap reached: already applied 5/5 times to Stripe in the last 14 days.")
+        self.assertEqual(r3, "COMPANY_CAP: Per-company cap reached: already applied 5/5 times to Stripe in the last 14 days.")
 
         # Seniority
         r4 = AuditLogger.unify_skip_reason("SENIORITY_EXCEEDED: Title 'Staff' indicates senior seniority")

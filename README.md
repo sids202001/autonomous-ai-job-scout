@@ -52,7 +52,7 @@ Instead of scraping third-party aggregators or firing unverified LLM guesses int
   │  • experience_gate.py  — Strict years-of-experience filter                │
   │  • location_gate.py    — US location & remote/hybrid eligibility          │
   │  • dedup_gate.py       — Canonical ATS job-ID deduplication               │
-  │  • company_cap.py      — Max 2 apps / 180 days & 60-min company cooldown  │
+  │  • company_cap.py      — Max 5 apps / 14 days & 60-min company cooldown   │
   └───────────────────────────────────┬───────────────────────────────────────┘
                                       │ Qualified Roles
                                       ▼
@@ -181,7 +181,7 @@ Evaluates role title and description **before** launching Playwright:
 | `MAX_APPLICATIONS_PER_DAY` | `50` | Daily submission cap |
 | `MIN_DELAY_BETWEEN_APPS` / `MAX_DELAY_BETWEEN_APPS` | `150s` | Fixed deterministic pacing between submit clicks |
 | `ACTIVE_HOURS_START` / `ACTIVE_HOURS_END` | `09:00`–`23:00` | Active application window |
-| `MAX_APPLICATIONS_PER_COMPANY` | `2` / `180d` | Per-company cap with 1-hour cooldown |
+| `MAX_APPLICATIONS_PER_COMPANY` | `5` / `14d` | Per-company cap (rolling 2-week window) with 1-hour cooldown |
 | Per-ATS API limit | `10 req/min` | Separate rate limiter per ATS domain + exponential backoff on 429/5xx |
 
 ### Universal Zero-Bypass Policy

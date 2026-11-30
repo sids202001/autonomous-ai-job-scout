@@ -80,7 +80,7 @@ async def run_hourly_application_cycle() -> dict:
        - Location (US-only / US remote)
        - Experience 0-3 or '3+', no senior/staff/principal
        - Skill overlap (>=2 skill overlap) & Relevance (no forbidden domains)
-       - Per-company 2-per-180-days cap & employer lockouts
+       - Per-company 5-per-14-days cap & employer lockouts
     4. Rank survivors with existing yield/fit ranking (fit_ranker)
     5. Submit the single best match (quota never overrides a gate)
     6. If nothing was submitted that hour, send one Telegram update:
@@ -331,7 +331,7 @@ async def run_hourly_application_cycle() -> dict:
             })
             continue
 
-        # Gate F: Per-Company 2-per-180-days Cap & Employer Lockouts
+        # Gate F: Per-Company 5-per-14-days Cap & Employer Lockouts
         is_capped, cap_reason, _ = company_cap_tracker.is_company_capped(company, url)
         if is_capped:
             stats["company_cap_blocked"] += 1

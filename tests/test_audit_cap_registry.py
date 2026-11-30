@@ -52,7 +52,7 @@ class Test1PerCompanyApplicationCaps(unittest.TestCase):
         self.assertEqual(extract_ats_domain("https://jobs.lever.co/benchling/123"), "lever:benchling")
         self.assertEqual(extract_ats_domain("https://boards.greenhouse.io/airbnb/jobs/456"), "greenhouse:airbnb")
 
-    def test_per_company_cap_blocks_3rd_app_in_window_and_reallows_after_expiry(self):
+    def test_per_company_cap_blocks_6th_app_in_window_and_reallows_after_expiry(self):
         comp = "Acme Robotics"
         url = "https://jobs.ashbyhq.com/acme/app1"
 
@@ -61,36 +61,49 @@ class Test1PerCompanyApplicationCaps(unittest.TestCase):
         self.assertFalse(capped)
         self.assertEqual(count, 0)
 
-        # 1st application (simulated 2 hours ago to satisfy 1-hour cooldown)
-        self.tracker.record_submission(comp, "Software Engineer", url, "submitted")
-        with sqlite3.connect(self.tmp_db.name) as conn:
-            two_hours_ago = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()
-            conn.execute("UPDATE company_submissions SET applied_at = ?", (two_hours_ago,))
-            conn.commit()
+        # Record 4 submitted applications spaced > 1h ago: all remain under cap of 5
+        for i in range(1, 5):
+            role = f"Software Engineer {i}"
+            self.tracker.record_submission(comp, role, f"https://jobs.ashbyhq.com/acme/app{i}", "submitted")
+            with sqlite3.connect(self.tmp_db.name) as conn:
+                past_ts = (datetime.now(timezone.utc) - timedelta(hours=2 + i)).isoformat()
+                conn.execute("UPDATE company_submissions SET applied_at = ? WHERE role_title = ?", (past_ts, role))
+                conn.commit()
+            capped, reason, count = self.tracker.is_company_capped(comp, f"https://jobs.ashbyhq.com/acme/app{i + 1}")
+            self.assertFalse(capped)
+            self.assertEqual(count, i)
 
-        capped, reason, count = self.tracker.is_company_capped(comp, url)
-        self.assertFalse(capped)
-        self.assertEqual(count, 1)
-
-        # 2nd application (simulated 1.5 hours ago, reaching cap of 2)
-        self.tracker.record_submission(comp, "Backend Engineer", "https://jobs.ashbyhq.com/acme/app2", "submitted")
+        # 5th application (simulated 1.5 hours ago, reaching cap of 5 per 14 days)
+        self.tracker.record_submission(comp, "Backend Engineer 5", "https://jobs.ashbyhq.com/acme/app5", "submitted")
         with sqlite3.connect(self.tmp_db.name) as conn:
             one_point_five_hours_ago = (datetime.now(timezone.utc) - timedelta(minutes=90)).isoformat()
-            conn.execute("UPDATE company_submissions SET applied_at = ? WHERE role_title = 'Backend Engineer'", (one_point_five_hours_ago,))
+            conn.execute("UPDATE company_submissions SET applied_at = ? WHERE role_title = 'Backend Engineer 5'", (one_point_five_hours_ago,))
             conn.commit()
 
-        capped, reason, count = self.tracker.is_company_capped(comp, "https://jobs.ashbyhq.com/acme/app3")
+        capped, reason, count = self.tracker.is_company_capped(comp, "https://jobs.ashbyhq.com/acme/app6")
         self.assertTrue(capped)
-        self.assertEqual(count, 2)
+        self.assertEqual(count, 5)
         self.assertIn("Per-company cap reached", reason)
+        self.assertIn("5/5", reason)
+        self.assertIn("last 14 days", reason)
 
-        # Re-allows after window expiry (mocking applied_at to 181 days ago)
+        # Still capped at 13 days ago (inside 14-day rolling window)
         with sqlite3.connect(self.tmp_db.name) as conn:
-            expired_time = (datetime.now(timezone.utc) - timedelta(days=181)).isoformat()
+            inside_window = (datetime.now(timezone.utc) - timedelta(days=13)).isoformat()
+            conn.execute("UPDATE company_submissions SET applied_at = ?", (inside_window,))
+            conn.commit()
+
+        capped, reason, count = self.tracker.is_company_capped(comp, "https://jobs.ashbyhq.com/acme/app6")
+        self.assertTrue(capped)
+        self.assertEqual(count, 5)
+
+        # Re-allows after rolling 14-day window expiry (mocking applied_at to 15 days ago)
+        with sqlite3.connect(self.tmp_db.name) as conn:
+            expired_time = (datetime.now(timezone.utc) - timedelta(days=15)).isoformat()
             conn.execute("UPDATE company_submissions SET applied_at = ?", (expired_time,))
             conn.commit()
 
-        capped, reason, count = self.tracker.is_company_capped(comp, "https://jobs.ashbyhq.com/acme/app3")
+        capped, reason, count = self.tracker.is_company_capped(comp, "https://jobs.ashbyhq.com/acme/app6")
         self.assertFalse(capped)
         self.assertEqual(count, 0)
 
@@ -156,7 +169,7 @@ class Test2SubmissionReviewAndTargetingAudit(unittest.TestCase):
             match_reason="AI Match",
             match_score=0.88,
             status="skipped",
-            skip_reason="Per-company cap reached (2/2 applications in 180d window)"
+            skip_reason="Per-company cap reached (5/5 applications in 14d window)"
         )
 
         digest = self.audit.generate_run_digest()
