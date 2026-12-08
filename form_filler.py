@@ -2830,7 +2830,7 @@ class DeterministicEngine:
 
         # Open source / GitHub / Repositories / Code samples
         if re.search(r"(open\s*source|github|portfolio\s*link|code\s*sample|project\s*link|repositories)", q, re.IGNORECASE) and not re.search(r"(password|passcode|pin)", q, re.IGNORECASE):
-            return pi.get("github_url", "https://github.com/siddhesh-sawant")
+            return pi.get("github_url", "https://github.com/sids202001")
 
         # Country of residence
         if re.search(r"(country\s*of\s*residence|current\s*country|country\s*you\s*(currently\s*)?live)", q, re.IGNORECASE):

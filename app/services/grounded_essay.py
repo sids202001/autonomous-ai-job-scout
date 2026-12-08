@@ -73,9 +73,9 @@ CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
             "backend", "data", "kubernetes", "k8s", "deployment", "pipeline", "ci/cd", "software", "current",
         ],
         "text": "As a Software Developer at One Tech IT Solutions LLC (Remote, NJ, Dec 2026 - Present), I build "
-                "TypeScript application features and database components, verifying schema and data accuracy before "
-                "release, write automated tests, debug backend and data issues, and ship updates through the team's "
-                "Kubernetes deployment pipeline.",
+                "TypeScript features and database components, write automated tests, debug backend/data issues, "
+                "contribute to code/design reviews and documentation with AI-assisted practices, and ship via "
+                "Kubernetes pipelines.",
     },
     "EXP_AWS_VALIDATION": {
         "source": "resume",
@@ -316,6 +316,40 @@ CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
                 "on audited SEC EDGAR fundamentals with a margin of safety, plus a Telegram /scan bot and an LLM "
                 "layer that answers only from the verified numbers (Tech: Python, Flask, yfinance, pandas, SciPy, "
                 "SEC EDGAR, JavaScript, Telegram).",
+    },
+    "PROJ_CMS": {
+        "source": "resume/github",
+        "kinds": ["project", "backend", "node", "mongodb", "nlp", "fullstack"],
+        "anchors": ["content management system", "cms", "node.js", "express", "mongodb", "hugging face", "crud"],
+        "achievements": [
+            "content management system", "node.js and express", "mongodb database",
+            "user authentication", "full crud", "hugging face nlp title generator",
+        ],
+        "metrics": [],
+        "tags": [
+            "node.js", "node", "express", "express.js", "mongodb", "javascript", "authentication", "crud",
+            "hugging face", "nlp", "charts", "backend", "fullstack", "full-stack", "project",
+        ],
+        "text": "I built a Content Management System backend and MongoDB database with Node.js and Express, "
+                "including user authentication, full CRUD operations for posts, a Hugging Face NLP title generator, "
+                "and JavaScript charts tracking post growth and genre distribution.",
+    },
+    "PROJ_BI_DASHBOARDS": {
+        "source": "resume/portfolio",
+        "kinds": ["project", "data", "bi", "analytics", "dashboards"],
+        "anchors": ["power bi", "tableau", "excel", "dax", "hr analytics", "amazon prime", "netflix", "pivot tables"],
+        "achievements": [
+            "power bi dashboards", "dax measures", "tableau dashboards", "excel dashboards",
+            "pivot tables", "vlookup", "revenue kpis",
+        ],
+        "metrics": [],
+        "tags": [
+            "power bi", "dax", "tableau", "excel", "pivot tables", "vlookup", "bi", "analytics",
+            "dashboards", "kpi", "reporting", "data modeling", "visualization", "project",
+        ],
+        "text": "I built executive BI dashboards across Power BI (HR Analytics and Amazon Prime using data modeling "
+                "and DAX measures CALCULATE, SUMX, FILTER, SWITCH), Tableau (Netflix, UEFA, and World Cup with "
+                "calculated fields and parameters), and Excel (Sales Dashboard with Pivot Tables and VLOOKUP).",
     },
     "PROJ_BILL_SPLITTER": {
         "source": "resume/github/portfolio",
@@ -812,8 +846,8 @@ _OPEN_TEXT_PATTERNS = [
     r"\bgive\s+an\s+example\s+(?:of|from)\s+(?:your\s+)?(?:professional\s+|work\s+|engineering\s+)?experience\b",
     # Projects / accomplishments / bugs / challenges / incidents
     r"\b(?:describe|tell\s+us\s+about|explain|share|walk\s+us\s+through|give\s+an\s+example\s+of)\s+"
-    r"(?:a|an|one|your|the)\s+(?:[\w\s,\-]{0,35})?"
-    r"(?:project|accomplishment|achievement|system|application|pipeline|tool|feature|bug|issue|problem|challenge|incident|obstacle|time|situation)\b",
+    r"(?:(?:a|an|one|your|the)\s+)?(?:[\w\s,\-\.]{0,45})?"
+    r"(?:project|accomplishment|achievement|system|application|pipeline|tool|feature|bug|issue|problem|challenge|incident|obstacle|time|situation|pwa|dashboard)\b",
     r"\bproudest\s+(?:[\w\s]{0,20})?(?:project|achievement|accomplishment|work|system)\b",
     r"\b(?:challenging|difficult|complex|interesting)\s+(?:technical\s+)?(?:project|bug|problem|issue|challenge|incident|system)\b",
     r"\b(?:bug|issue|incident)\s+(?:you|that\s+you)\s+(?:fixed|debugged|resolved|solved|troubleshot)\b",
@@ -838,7 +872,15 @@ def is_open_text_question(question: str) -> bool:
     if is_why_company_question(question) or requires_company_grounding(question):
         return True
     q = _clean_label(question)
-    return any(re.search(p, q, re.IGNORECASE) for p in _OPEN_TEXT_PATTERNS)
+    if any(re.search(p, q, re.IGNORECASE) for p in _OPEN_TEXT_PATTERNS):
+        return True
+    # Also match "describe / tell us about / explain <verified project name>"
+    if re.search(r"\b(?:describe|tell\s+us\s+about|explain|walk\s+us\s+through|what\s+is)\b", q, re.IGNORECASE):
+        q_low = q.lower()
+        for fid, fobj in CANDIDATE_FACTS.items():
+            if fid.startswith("PROJ_") and any(a in q_low for a in fobj.get("anchors", [])[:2]):
+                return True
+    return False
 
 
 def _context_matches_question(ctx: Optional[Dict[str, Any]], question: str) -> bool:

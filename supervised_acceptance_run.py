@@ -5,7 +5,7 @@ Verifies:
 - Full name, email, phone, LinkedIn, GitHub, portfolio all present and correct
 - GitHub is https://github.com/sids202001 (NOT siddhesh202001)
 - Location is Washington, District of Columbia, United States
-- Current Company is Talviro INC (no duplicate text)
+- Current Company is One Tech IT Solutions LLC (no duplicate text)
 - Resume uploaded and verified in DOM
 - No AI essay fields filled
 - No guessed relocation / in-office answers
@@ -41,9 +41,8 @@ logger = logging.getLogger("acceptance_runner")
 SCREENSHOT_DIR = Path("/Users/siddheshsawant/Desktop/screenshots")
 SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
 
-RESUME_PATH = "/Users/siddheshsawant/sid_job_scrip/data/resumes/SiddheshSDResume.pdf"
-if not os.path.exists(RESUME_PATH):
-    RESUME_PATH = "/Users/siddheshsawant/Desktop/SiddheshSResume.pdf"
+import config
+RESUME_PATH = config.resolve_resume_path()
 
 TEST_POSTINGS = [
     {
@@ -186,9 +185,9 @@ async def run_single_acceptance(pw, browser, posting: dict) -> dict:
         has_portfolio = "siddhesh202001-portfolio.netlify.app" in all_text_content
         audit_result["checks"]["portfolio"] = has_portfolio
 
-        # Current Company Check ("Talviro INC", no duplication)
-        has_company = "Talviro INC" in all_text_content
-        has_duplicate_company = "Talviro INCviro INC" in all_text_content
+        # Current Company Check ("One Tech IT Solutions LLC", no duplication)
+        has_company = "One Tech IT Solutions LLC" in all_text_content
+        has_duplicate_company = "One Tech IT Solutions LLCutions LLC" in all_text_content
         audit_result["checks"]["company"] = has_company and not has_duplicate_company
 
         # Location Check

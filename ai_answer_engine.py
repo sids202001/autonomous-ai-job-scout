@@ -68,7 +68,7 @@ SECURITY_CLEARANCE_LEVEL = "N/A"
 EXPORT_COMPLIANCE = "No"
 VISA_STATUS = "F-1 OPT (STEM Eligible)"
 YEARS_OF_EXPERIENCE = "2"
-DESIRED_SALARY = ""
+DESIRED_SALARY = "$100,000"
 CURRENT_COMPANY = "One Tech IT Solutions LLC"
 CURRENT_TITLE = "Software Developer"
 CURRENT_LOCATION = "Washington, District of Columbia, United States"
@@ -90,7 +90,7 @@ PREVIOUS_EXPERIENCE_DESCRIPTION = (
     "Owned backend feature delivery from requirements through production release and tracked production issues down to root cause."
 )
 
-NOTICE_PERIOD = "2 weeks"
+NOTICE_PERIOD = "submit date + 1 month"
 HOW_DID_YOU_HEAR = "Company career section / website"
 REFERRAL = ""
 SECURITY_CLEARANCE = "No"
@@ -136,8 +136,10 @@ Technical Projects
 • Autonomous AI Agent with Verification Gate: Built an autonomous agent using Google Antigravity that generates answers grounded only in verified source documents. A verification gate checks every answer against those sources, so it cannot invent facts. Every run is logged in SQLite and reported on Telegram with evidence receipts. Tech: Python, Playwright, Gemini, PyPDF2, FastAPI, SQLite, Telegram.
 • Algorithmic Stock Analyzer: Built a full-stack market intelligence platform on a Flask API with live yfinance quotes and zero market-data API keys: Wilder's RSI, MACD and SMA, SciPy find_peaks chart patterns, and a DCF engine on audited SEC EDGAR fundamentals with a margin of safety, plus a Telegram /scan bot and an LLM layer grounded in verified numbers.
 • COVID-19 Data Analysis & Machine Learning: Cleaned and explored global COVID-19 data with Python (pandas, NumPy), running correlation and statistical analysis; built Random Forest, Gradient Boosting, and XGBoost models with scikit-learn evaluated with R-squared and MSE, with interactive Plotly charts and choropleth maps.
+• Content Management System: Built the backend and MongoDB database for a content management system with Node.js and Express, including user authentication, full CRUD operations for posts, a Hugging Face NLP title generator, and JavaScript charts tracking post growth and genre distribution.
 • FundPilot (Local-First Personal Finance PWA): Built a local-first personal finance PWA in Next.js, TypeScript, and IndexedDB with client-side WebCrypto AES-GCM encryption, PIN key derivation, recovery phrase backup, file-based cross-device sync, on-device receipt scanning with Tesseract.js, integer-based multi-currency math, and interactive net-worth dashboards in Recharts and Three.js.
 • Itemized Bill & Expense Splitter: Zero-dependency browser-only bill splitter in Vanilla ES6+ and Tailwind CSS with 4 split modes, cent-exact rounding, real-time receipt audit log, and WhatsApp/CSV export (loads in under 50ms).
+• Power BI, Tableau & Excel Dashboards: Built Power BI dashboards (HR Analytics, Amazon Prime with DAX), Tableau dashboards (Netflix, UEFA, World Cup), and Excel Sales Dashboard (Pivot Tables, VLOOKUP).
 
 Education
 • George Mason University | M.S. Information Systems, GPA 3.71/4.0 | Jan 2023 – May 2024

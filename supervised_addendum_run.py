@@ -46,9 +46,8 @@ SCREENSHOT_DIR = Path("/Users/siddheshsawant/Desktop/screenshots")
 SCREENSHOT_DIR.mkdir(parents=True, exist_ok=True)
 ARTIFACT_DIR = Path("/Users/siddheshsawant/.gemini/antigravity-cli/brain/b32d9cda-5254-41ec-bc40-de330adc4652")
 
-RESUME_PATH = "/Users/siddheshsawant/sid_job_scrip/data/resumes/SiddheshSDResume.pdf"
-if not os.path.exists(RESUME_PATH):
-    RESUME_PATH = "/Users/siddheshsawant/Desktop/SiddheshSResume.pdf"
+import config
+RESUME_PATH = config.resolve_resume_path()
 
 
 async def run_shield_ai(pw, browser):
