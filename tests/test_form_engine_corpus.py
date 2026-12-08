@@ -4,7 +4,7 @@ architecture against every failure class ever observed:
 1. Single Source of Truth & startup consistency check (fails loudly on drift)
 2. Disability held at "Prefer not to say" until user confirms
 3. Credential/license precheck (Remote Piloting Test Engineer skipped before browser)
-4. Approval gate enabled by default (replaces auto-submit)
+4. Auto-submit enabled by default with dormant, reversible manual approval gate
 5. Jobgether (Lever): location autocomplete commits selectedLocation + Current company readback
 6. Snowflake (Ashby): required redaction acknowledgment checked + most recent workplace
 7. Wayve (Ashby): un-asterisked required "I agree" checked + same-as-birth = Yes + optional demographics skipped
@@ -113,9 +113,13 @@ class TestSingleSourceOfTruthAndGates(unittest.TestCase):
         self.assertTrue(ok3)
         self.assertEqual(code3, "ELIGIBLE")
 
-    def test_approval_gate_enabled_replaces_auto_submit(self):
-        self.assertTrue(config.settings.REQUIRE_MANUAL_APPROVAL)
-        self.assertFalse(config.settings.AUTO_SUBMIT)
+    def test_auto_submit_enabled_with_dormant_reversible_approval_gate(self):
+        self.assertFalse(config.settings.REQUIRE_MANUAL_APPROVAL)
+        self.assertTrue(config.settings.AUTO_SUBMIT)
+        with patch.dict(os.environ, {"REQUIRE_MANUAL_APPROVAL": "true", "AUTO_SUBMIT": "false"}):
+            gated = config.Settings()
+            self.assertTrue(gated.REQUIRE_MANUAL_APPROVAL)
+            self.assertFalse(gated.AUTO_SUBMIT)
 
 
 class TestRegressionCorpusPlaywrightFixtures(unittest.TestCase):

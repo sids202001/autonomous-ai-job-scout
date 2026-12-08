@@ -49,8 +49,8 @@ class Settings:
     RELOCATION_WILLINGNESS: str = os.getenv("RELOCATION_WILLINGNESS", "")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 
-    # Auto-submit configuration (replaced by Telegram approval gate by default)
-    AUTO_SUBMIT: bool = os.getenv('AUTO_SUBMIT', 'false').lower() == 'true'
+    # Auto-submit configuration (manual approval gate remains available via REQUIRE_MANUAL_APPROVAL=true)
+    AUTO_SUBMIT: bool = os.getenv('AUTO_SUBMIT', 'true').lower() == 'true'
 
     # Deterministic inter-field pacing (ms)
     FIELD_FILL_GAP_MS: int = int(os.getenv('FIELD_FILL_GAP_MS', '600'))
@@ -70,8 +70,8 @@ class Settings:
     MAX_DELAY_BETWEEN_APPLICATIONS: int = int(os.getenv("MAX_APPLY_DELAY_SECONDS", "150"))  # FIXED 150s — no jitter
     MIN_FORM_FILL_DURATION_SECONDS: int = int(os.getenv("MIN_FORM_FILL_DURATION_SECONDS", "25")) # Human interaction duration
 
-    # Manual Approval Gate (Nov 26 rule: send Telegram card + wait for user approval before filling/submitting)
-    REQUIRE_MANUAL_APPROVAL: bool = os.getenv("REQUIRE_MANUAL_APPROVAL", "true").lower() == "true"
+    # Manual Approval Gate (dormant by default; set REQUIRE_MANUAL_APPROVAL=true to re-enable Telegram approval cards)
+    REQUIRE_MANUAL_APPROVAL: bool = os.getenv("REQUIRE_MANUAL_APPROVAL", "false").lower() == "true"
 
     # Universal Common Profile Keys
     YEARS_OF_EXPERIENCE: str = os.getenv("YEARS_OF_EXPERIENCE", "2")
@@ -119,6 +119,7 @@ class Settings:
         self.MAX_APPLICATIONS_PER_COMPANY = int(os.getenv("MAX_APPLICATIONS_PER_COMPANY", str(self.MAX_APPLICATIONS_PER_COMPANY)))
         self.COMPANY_CAP_WINDOW_DAYS = int(os.getenv("COMPANY_CAP_WINDOW_DAYS", str(self.COMPANY_CAP_WINDOW_DAYS)))
         self.COMPANY_COOLDOWN_HOURS = int(os.getenv("COMPANY_COOLDOWN_HOURS", str(self.COMPANY_COOLDOWN_HOURS)))
+        self.AUTO_SUBMIT = os.getenv("AUTO_SUBMIT", str(self.AUTO_SUBMIT)).lower() == "true"
         self.REQUIRE_MANUAL_APPROVAL = os.getenv("REQUIRE_MANUAL_APPROVAL", str(self.REQUIRE_MANUAL_APPROVAL)).lower() == "true"
         self.FIELD_FILL_GAP_MS = int(os.getenv('FIELD_FILL_GAP_MS', str(self.FIELD_FILL_GAP_MS)))
         self.DEBUG_HEADED = os.getenv('DEBUG_HEADED', 'false').lower() == 'true'
