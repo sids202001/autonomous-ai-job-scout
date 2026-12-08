@@ -160,5 +160,7 @@
     "languages_spoken": ["English"],
     "ms_graduation_year": 2024,
     "be_graduation_year": 2022
-  }
+  },
+  "resume_path": "/path/to/Resume.pdf",
+  "cover_letter_path": "/path/to/CoverLetter.pdf"
 }

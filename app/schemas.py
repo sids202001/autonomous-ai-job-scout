@@ -28,7 +28,7 @@ class ProfileCreate(BaseModel):
     years_experience: Optional[int] = 2
     recent_degree: Optional[str] = "Masters"
     school: Optional[str] = "George Mason University"
-    current_company: Optional[str] = "Talviro INC"
+    current_company: Optional[str] = "One Tech IT Solutions LLC"
     current_title: Optional[str] = "Software Developer"
     gender: Optional[str] = "Male"
     hispanic_latino: Optional[str] = "No"

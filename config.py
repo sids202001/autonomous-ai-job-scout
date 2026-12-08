@@ -31,7 +31,8 @@ class Settings:
     APPLICANT_FIRST_NAME: str = os.getenv("APPLICANT_FIRST_NAME", "")
     APPLICANT_MIDDLE_NAME: str = os.getenv("APPLICANT_MIDDLE_NAME", "")
     APPLICANT_LAST_NAME: str = os.getenv("APPLICANT_LAST_NAME", "")
-    RESUME_PATH: str = os.getenv("RESUME_PATH", "/Users/siddheshsawant/Downloads/SiddheshSresume.pdf")
+    RESUME_PATH: str = os.getenv("RESUME_PATH", "/Users/siddheshsawant/Downloads/SiddheshResume.pdf")
+    COVER_LETTER_PATH: str = os.getenv("COVER_LETTER_PATH", "/Users/siddheshsawant/Downloads/SiddheshSawantCoverLetter.pdf")
     TELEGRAM_BOT_TOKEN: str = os.getenv("TELEGRAM_BOT_TOKEN", "")
     TELEGRAM_CHAT_ID: str = os.getenv("TELEGRAM_CHAT_ID", "")
     
@@ -397,7 +398,79 @@ PORTFOLIO_URL = getattr(settings, "PORTFOLIO_URL", os.getenv("PORTFOLIO_URL", "h
 LOCATION = getattr(settings, "LOCATION", os.getenv("LOCATION", "Washington, District of Columbia, United States"))
 UNIVERSITY = os.getenv("UNIVERSITY", "George Mason University")
 DEGREE = os.getenv("DEGREE", "Master of Science")
-MAJOR = os.getenv("MAJOR", "Computer Science")
+MAJOR = os.getenv("MAJOR", "Information Systems")
+RESUME_PATH = getattr(settings, "RESUME_PATH", os.getenv("RESUME_PATH", "/Users/siddheshsawant/Downloads/SiddheshResume.pdf"))
+COVER_LETTER_PATH = getattr(settings, "COVER_LETTER_PATH", os.getenv("COVER_LETTER_PATH", "/Users/siddheshsawant/Downloads/SiddheshSawantCoverLetter.pdf"))
+
+_COVER_LETTER_TEXT_CACHE: dict = {}
+
+
+def resolve_resume_path(path: str = None) -> str:
+    """Resolve the active resume path and fail loudly if the file is missing."""
+    candidate = (
+        path
+        or getattr(settings, "RESUME_PATH", "")
+        or RESUME_PATH
+        or os.getenv("RESUME_PATH", "")
+    )
+    candidate = os.path.expanduser(str(candidate).strip()) if candidate else ""
+    if not candidate:
+        raise FileNotFoundError("RESUME_PATH is not configured.")
+    if not os.path.isfile(candidate):
+        raise FileNotFoundError(f"Configured resume file does not exist: {candidate}")
+    return candidate
+
+
+def resolve_cover_letter_path(path: str = None) -> str:
+    """Resolve the active cover letter path and fail loudly if the file is missing."""
+    candidate = (
+        path
+        or getattr(settings, "COVER_LETTER_PATH", "")
+        or COVER_LETTER_PATH
+        or os.getenv("COVER_LETTER_PATH", "")
+    )
+    candidate = os.path.expanduser(str(candidate).strip()) if candidate else ""
+    if not candidate:
+        raise FileNotFoundError("COVER_LETTER_PATH is not configured.")
+    if not os.path.isfile(candidate):
+        raise FileNotFoundError(f"Configured cover letter file does not exist: {candidate}")
+    return candidate
+
+
+def get_cover_letter_text(path: str = None) -> str:
+    """Extract and return the full text of the configured cover letter PDF (cached by path + mtime)."""
+    cl_path = resolve_cover_letter_path(path)
+    mtime = os.path.getmtime(cl_path)
+    cached = _COVER_LETTER_TEXT_CACHE.get(cl_path)
+    if cached and cached[0] == mtime:
+        return cached[1]
+    from app.services.resume_parser import ResumeParser
+    parsed = ResumeParser().parse_pdf(cl_path)
+    if not parsed.get("success") or not parsed.get("raw_text", "").strip():
+        raise RuntimeError(f"Failed to extract text from cover letter PDF: {cl_path} ({parsed.get('error')})")
+    text = parsed["raw_text"].strip()
+    # Unwrap soft PDF line breaks cleanly while preserving header/greeting/signature breaks
+    import re as _re
+    raw_lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    joined_lines = []
+    for ln in raw_lines:
+        if not joined_lines:
+            joined_lines.append(ln)
+            continue
+        prev = joined_lines[-1]
+        if (
+            prev.endswith(("Dear Hiring Manager,", "Sincerely,"))
+            or ln.startswith(("Dear ", "Sincerely,", "Washington, D.C.", "Email |"))
+            or (prev.endswith(".") and len(prev) > 40 and ln[0].isupper() and ln.startswith(("At ", "I ", "Across ")))
+        ):
+            joined_lines.append(ln)
+        elif prev.endswith("-"):
+            joined_lines[-1] = prev + ln
+        else:
+            joined_lines[-1] = prev + " " + ln
+    text = "\n\n".join(joined_lines)
+    _COVER_LETTER_TEXT_CACHE[cl_path] = (mtime, text)
+    return text
 
 
 

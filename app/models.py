@@ -40,7 +40,7 @@ class Profile(Base):
     # Detailed Education & Employment
     recent_degree = Column(String(100), default="Masters")
     school = Column(String(200), default="George Mason University")
-    current_company = Column(String(200), default="Talviro INC")
+    current_company = Column(String(200), default="One Tech IT Solutions LLC")
     current_title = Column(String(200), default="Software Developer")
 
     # EEO / Demographics

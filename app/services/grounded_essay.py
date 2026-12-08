@@ -58,6 +58,25 @@ ESSAY_LOG_PATH = "/Users/siddheshsawant/sid_job_scrip/data/grounded_essays.jsonl
 #      to ground any achievement claim (a tool/skill name alone is NOT sufficient).
 # ============================================================================
 CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
+    "EXP_ONE_TECH": {
+        "source": "resume/profile.json",
+        "kinds": ["experience", "backend", "typescript", "database", "kubernetes", "testing", "fit"],
+        "anchors": ["one tech it solutions", "one tech", "typescript", "database components", "kubernetes", "automated tests"],
+        "achievements": [
+            "one tech it solutions", "typescript application features", "database components",
+            "verifying schema and data accuracy", "automated tests", "debug backend and data issues",
+            "kubernetes deployment pipeline",
+        ],
+        "metrics": [],
+        "tags": [
+            "typescript", "javascript", "sql", "database", "schema", "testing", "automated tests", "debugging",
+            "backend", "data", "kubernetes", "k8s", "deployment", "pipeline", "ci/cd", "software", "current",
+        ],
+        "text": "As a Software Developer at One Tech IT Solutions LLC (Remote, NJ, Dec 2026 - Present), I build "
+                "TypeScript application features and database components, verifying schema and data accuracy before "
+                "release, write automated tests, debug backend and data issues, and ship updates through the team's "
+                "Kubernetes deployment pipeline.",
+    },
     "EXP_AWS_VALIDATION": {
         "source": "resume",
         "kinds": ["experience", "project", "bug", "challenge", "fit", "company", "aws", "data", "etl", "python"],
@@ -132,18 +151,19 @@ CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
     "EXP_AWS_ONCALL_SQL": {
         "source": "resume",
         "kinds": ["experience", "bug", "incident", "challenge", "sql", "data"],
-        "anchors": ["amazon web services", "aws", "redshift", "postgresql", "sql", "on-call", "incident"],
+        "anchors": ["amazon web services", "aws", "redshift", "sql", "on-call", "incident"],
         "achievements": [
-            "incident resolution", "on-call", "on call", "optimizing sql", "rewriting redshift and postgresql",
-            "sql queries", "redshift", "postgresql", "performance bottlenecks", "debugging and triage time",
+            "incident resolution", "on-call", "on call", "optimizing sql", "rewriting slow redshift sql queries",
+            "rewrote slow redshift sql queries", "sql queries", "redshift", "performance bottlenecks",
+            "reporting and database performance bottlenecks",
         ],
         "metrics": [],
         "tags": [
-            "sql", "redshift", "postgresql", "database", "relational", "warehouse", "query", "queries", "on-call",
+            "sql", "redshift", "database", "relational", "warehouse", "query", "queries", "on-call",
             "incident", "triage", "debugging", "bug", "analytics", "data", "optimization", "bottlenecks",
         ],
-        "text": "At Amazon Web Services, I diagnosed performance bottlenecks in slow on-call incidents by rewriting "
-                "Redshift and PostgreSQL queries.",
+        "text": "At Amazon Web Services (Mar 2025 - Mar 2026), I rewrote slow Redshift SQL queries during on-call "
+                "incidents to clear reporting and database performance bottlenecks.",
     },
     "EXP_AWS_SUPPLY_CHAIN": {
         "source": "resume",
@@ -182,22 +202,22 @@ CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
     },
     "EXP_TALVIRO": {
         "source": "resume/profile.json",
-        "kinds": ["experience", "backend", "sql", "docker", "fit"],
-        "anchors": ["talviro", "restful", "sql", "docker", "claude", "jira", "agile", "ci"],
+        "kinds": ["experience", "backend", "sql", "docker", "ci/cd", "fit"],
+        "anchors": ["talviro", "restful", "sql", "docker", "ci/cd"],
         "achievements": [
             "talviro", "high-throughput restful apis", "restful apis", "complex sql queries",
-            "containerized backend services with docker", "containerize services with docker",
-            "root-cause analysis", "ship features end to end", "consistent development environments",
+            "containerized backend services with docker", "ci/cd pipelines",
+            "root cause", "owned backend feature delivery", "cut database overhead",
         ],
         "metrics": [],
         "tags": [
-            "python", "sql", "api", "apis", "restful", "docker", "backend", "claude", "compliance", "software",
-            "testing", "debugging", "sdlc", "agile", "jira", "ci", "ci/cd", "root-cause analysis", "production",
+            "python", "sql", "api", "apis", "restful", "docker", "backend", "software",
+            "testing", "debugging", "ci", "ci/cd", "ci/cd pipelines", "root-cause analysis", "production",
         ],
-        "text": "As a Software Developer at Talviro INC (Remote, Miami, FL, Jun 2026 - Present), I build and optimize "
-                "high-throughput RESTful APIs and complex SQL queries, containerize backend services with Docker "
-                "across CI pipelines, ship features end to end, own testing and root-cause debugging, and use Claude "
-                "daily while reviewing and testing everything before it ships.",
+        "text": "As a Software Developer at Talviro INC (Remote, Miami, FL, Jun 2026 - Nov 2026), I built "
+                "high-throughput RESTful APIs and tuned complex SQL queries to cut database overhead, containerized "
+                "backend services with Docker across CI/CD pipelines, and owned backend feature delivery from "
+                "requirements through production release while tracking production issues down to root cause.",
     },
     "EXP_SUBHASH_SNOWFLAKE": {
         "source": "resume/portfolio",
@@ -221,24 +241,61 @@ CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
     "PROJ_JOB_SCOUT": {
         "source": "resume/github/portfolio",
         "kinds": ["project", "ai", "python", "challenge", "fit", "company", "llm"],
-        "anchors": ["autonomous ai job scout", "google antigravity", "playwright", "fastapi", "gemini", "pypdf2", "sqlite", "telegram", "greenhouse", "ashby", "lever"],
+        "anchors": ["autonomous ai agent", "verification gate", "google antigravity", "playwright", "fastapi", "gemini", "pypdf2", "sqlite", "telegram"],
         "achievements": [
-            "autonomous ai job scout", "google antigravity", "job application engine", "playwright",
-            "pre-submit verification gate", "resume-grounding", "factual guardrails", "greenhouse, lever, and ashby",
-            "audit trail in sqlite", "evidence receipts on telegram", "deterministic rule engine",
+            "autonomous ai agent with verification gate", "google antigravity", "playwright",
+            "verification gate", "verified source documents", "cannot invent facts",
+            "logged in sqlite", "evidence receipts on telegram", "grounded answers",
         ],
-        "metrics": ["24/7", "150-second", "150"],
+        "metrics": [],
         "tags": [
             "python", "playwright", "gemini", "pypdf2", "fastapi", "sqlite", "telegram", "ai", "llm", "agent",
             "agents", "agentic", "autonomous", "automation", "api", "apis", "integrations", "deterministic",
             "guardrails", "workflow", "project", "proudest", "challenging", "fullstack", "full-stack", "rag",
             "google antigravity", "verification", "audit",
         ],
-        "text": "I built Autonomous AI Job Scout using Google Antigravity, an autonomous agent that applies to jobs "
-                "on Greenhouse, Lever, and Ashby 24/7 where every answer is written only from my real resume, GitHub, "
-                "and portfolio and audited by a pre-submit verification gate before anything is sent, with a full "
-                "audit trail in SQLite and evidence receipts on Telegram (Tech: Python, Playwright, Gemini, PyPDF2, "
-                "FastAPI, SQLite, Telegram).",
+        "text": "I built an Autonomous AI Agent with Verification Gate using Google Antigravity that generates "
+                "answers grounded only in verified source documents, with a verification gate checking every answer "
+                "against those sources so it cannot invent facts, and every run logged in SQLite and reported on "
+                "Telegram with evidence receipts (Tech: Python, Playwright, Gemini, PyPDF2, FastAPI, SQLite, Telegram).",
+    },
+    "PROJ_FUNDPILOT": {
+        "source": "resume/github/portfolio",
+        "kinds": ["project", "typescript", "frontend", "fullstack", "finance", "security", "challenge"],
+        "anchors": ["fundpilot", "next.js", "typescript", "indexeddb", "webcrypto", "aes-gcm", "tesseract.js", "recharts", "three.js", "pwa"],
+        "achievements": [
+            "fundpilot", "local-first personal finance pwa", "webcrypto aes-gcm", "pin key derivation",
+            "recovery phrase backup", "file-based cross-device sync", "tesseract.js", "on-device receipt scanning",
+            "integer-based multi-currency math", "recharts", "three.js",
+        ],
+        "metrics": [],
+        "tags": [
+            "next.js", "nextjs", "typescript", "react", "indexeddb", "webcrypto", "aes-gcm", "encryption",
+            "security", "tesseract.js", "ocr", "recharts", "three.js", "pwa", "frontend", "fullstack", "full-stack",
+            "finance", "project", "proudest", "challenging",
+        ],
+        "text": "I built FundPilot, a local-first personal finance PWA in Next.js, TypeScript, and IndexedDB with "
+                "client-side WebCrypto AES-GCM encryption, PIN key derivation, recovery phrase backup, file-based "
+                "cross-device sync, on-device receipt scanning with Tesseract.js, integer-based multi-currency math, "
+                "and interactive net-worth dashboards in Recharts and Three.js.",
+    },
+    "PROJ_COVID_ML": {
+        "source": "resume/github",
+        "kinds": ["project", "ml", "python", "data", "xgboost"],
+        "anchors": ["covid-19", "xgboost", "random forest", "gradient boosting", "scikit-learn", "plotly", "pandas", "numpy"],
+        "achievements": [
+            "covid-19 data analysis", "random forest", "gradient boosting", "xgboost",
+            "r-squared", "mse", "plotly", "choropleth maps",
+        ],
+        "metrics": [],
+        "tags": [
+            "python", "pandas", "numpy", "scikit-learn", "xgboost", "random forest", "gradient boosting",
+            "machine learning", "ml", "data analysis", "plotly", "visualization", "forecasting", "project",
+        ],
+        "text": "In my COVID-19 Data Analysis & Machine Learning project, I cleaned and analyzed global datasets in "
+                "Python (pandas, NumPy) and trained Random Forest, Gradient Boosting, and XGBoost models in "
+                "scikit-learn evaluated with R-squared and MSE, visualizing results with interactive Plotly charts "
+                "and choropleth maps.",
     },
     "PROJ_STOCK_ANALYZER": {
         "source": "resume/github/portfolio",
@@ -279,23 +336,26 @@ CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
     },
     "SKILLS_STACK": {
         "source": "resume",
-        "kinds": ["experience", "fit", "skills", "languages", "backend", "data", "ai"],
-        "anchors": ["python", "sql", "c++", "javascript", "typescript", "java", "r", "aws", "docker", "playwright", "fastapi"],
+        "kinds": ["experience", "fit", "skills", "languages", "backend", "data", "ai", "ml", "devops"],
+        "anchors": ["python", "sql", "c++", "javascript", "typescript", "java", "r", "aws", "docker", "kubernetes", "xgboost", "playwright", "fastapi"],
         "achievements": [
             "c++", "typescript", "python", "sql", "javascript", "java", "postgresql", "mongodb", "redshift",
             "snowflake", "sqlite", "dynamodb", "react.js", "node.js", "express.js", "flask", "fastapi",
+            "kubernetes", "xgboost", "pytest",
         ],
         "metrics": [],
         "tags": [
             "python", "sql", "c++", "cpp", "javascript", "typescript", "java", "r", "postgresql", "mongodb",
-            "redshift", "snowflake", "sqlite", "dynamodb", "aws", "react", "react.js", "node.js", "express.js",
-            "flask", "fastapi", "pandas", "numpy", "scipy", "scikit-learn", "playwright", "docker", "git",
-            "jira", "linux", "ci/cd", "mcp", "rag", "llm", "agentic ai", "codex",
+            "redshift", "snowflake", "sqlite", "dynamodb", "aws", "react", "react.js", "next.js", "node.js", "express.js",
+            "flask", "fastapi", "pandas", "numpy", "scipy", "scikit-learn", "xgboost", "playwright", "docker",
+            "kubernetes", "k8s", "pytest", "git", "jira", "linux", "ci/cd", "mcp", "rag", "llm",
+            "agentic workflows", "claude", "codex", "google antigravity",
         ],
-        "text": "My technical stack spans Python, SQL, C++, JavaScript, TypeScript, Java, and R; databases including "
+        "text": "My technical stack spans Python, SQL, JavaScript, TypeScript, Java, R, and C++; databases including "
                 "PostgreSQL, MongoDB, Redshift, Snowflake, SQLite, and DynamoDB; AWS (S3, EC2, Lambda, Step Functions, "
-                "Batch, API Gateway, CloudWatch, IAM, ECS, EBS); and React.js, Node.js, Express.js, Flask, FastAPI, "
-                "Playwright, Docker, Git, Jira, and CI/CD.",
+                "Batch, API Gateway, CloudWatch, IAM, ECS, EBS); frameworks including React.js, Node.js, Express.js, "
+                "Flask, FastAPI, RESTful APIs, Pandas, NumPy, SciPy, scikit-learn, XGBoost, and Playwright; and tools "
+                "including Docker, Kubernetes, Pytest, Git, Jira, and CI/CD Pipelines.",
     },
     "EDU": {
         "source": "resume/profile.json",
@@ -348,8 +408,8 @@ BANNED_PHRASES = [
 
 # Skills / technologies the candidate DOES NOT HAVE in profile.json / resume / GitHub / portfolio.
 UNOWNED_TECH_TERMS = [
-    "kubernetes", "k8s", "gcp", "google cloud", "bigquery", "cloud composer", "dataflow", "azure",
-    "rust", "golang", "c\\+\\+", "c#", "scala", "ruby", "php", "swift", "terraform", "spark", "kafka",
+    "gcp", "google cloud", "bigquery", "cloud composer", "dataflow", "azure",
+    "rust", "golang", "c#", "scala", "ruby", "php", "swift", "terraform", "spark", "kafka",
     "airflow", "dbt", "flink", "hadoop", "redis", "elasticsearch", "django", "pytorch", "tensorflow",
     "jax", "cuda", "slurm", "ray", "netsuite", "workday", "sap", "looker", "graphql", "grpc", "langchain",
     "bamboohr", "adp",
@@ -1106,7 +1166,7 @@ def verify_sentence_achievements_and_metrics(
         if not (allowed_in_facts or (company_corpus_norm and phrase in company_corpus_norm)):
             errs.append(f"Ungrounded metric/reduction '{phrase}' not in candidate record: '{sentence[:80]}'")
 
-    # 4. Percentage and multiplier claims ("80%", "10x")
+    # 4. Percentage and multiplier claims (e.g., "99%", "10x")
     allowed_fact_corpus = _norm_text(
         " ".join(CANDIDATE_FACTS[fid]["text"] for fid in (verified_fids or FACT_KEYS_ORDERED) if fid in CANDIDATE_FACTS)
     )

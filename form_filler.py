@@ -2339,6 +2339,13 @@ class DeterministicEngine:
                 )
             return ""
 
+        # --- Cover Letter text field -> return full verified cover letter text ---
+        if not choices and re.search(r"\bcover\s*letter\b", q, re.IGNORECASE) and not re.search(r"\b(upload|attach|file|pdf)\b", q, re.IGNORECASE):
+            try:
+                return config.get_cover_letter_text()
+            except Exception as _cl_err:
+                logger.warning(f"Cover letter text lookup failed: {_cl_err}")
+
         # --- Rule 6: Open-text questions, essays, opinions, and ratings ---
         # Groundable open-text questions write a verified 2-4 sentence answer from the candidate's record (+ JD/about);
         # Hard limits (4) and ungroundable questions (5) safe-halt with ESSAY_HALT (required) or return "" (optional).
@@ -2670,7 +2677,8 @@ class DeterministicEngine:
             return (
                 "I want to work at Anthropic because I am deeply inspired by your mission to build steerable, reliable, "
                 "and interpretable AI systems that are fundamentally safe and beneficial for humanity. Having worked as a "
-                "Software Developer at Talviro INC building backend services and tooling, and previously as a Software "
+                "Software Developer at One Tech IT Solutions LLC building TypeScript features, database components, "
+                "and Kubernetes deployments, previously at Talviro INC and as a Software "
                 "Development Engineer at Amazon Web Services (AWS) engineering high-throughput distributed systems using Python, "
                 "AWS Step Functions, S3, and data pipelines, I thrive at the intersection of robust systems engineering and data "
                 "infrastructure. The technical challenges at Anthropic—especially designing scalable data processing infrastructure, "
@@ -2684,7 +2692,7 @@ class DeterministicEngine:
             return (
                 "I want to join OpenAI to help build safe, highly scalable infrastructure that empowers artificial general "
                 "intelligence to benefit all of humanity. My background in distributed systems at AWS and backend engineering "
-                "at Talviro INC has given me deep experience designing high-throughput data pipelines, fault-tolerant architectures, "
+                "at One Tech IT Solutions LLC and Talviro INC has given me deep experience designing high-throughput data pipelines, fault-tolerant architectures, "
                 "and automated cloud workflows in Python and AWS. I am excited to apply this distributed systems experience to "
                 "the massive-scale infrastructure challenges at OpenAI."
             )
@@ -2848,17 +2856,25 @@ class DeterministicEngine:
                 return _pick(["python", "java", "sql"], choices) or choices[0]
             return "Python"
 
-        # 1. (?i)(current|previous)\s+(employer|company) -> "Talviro INC" (ONLY if open text and NOT agreements/restrictions)
+        # --- Cover Letter text field -> return full verified cover letter text ---
+        if not choices and re.search(r"\bcover\s*letter\b", q, re.IGNORECASE) and not re.search(r"\b(upload|attach|file|pdf)\b", q, re.IGNORECASE):
+            try:
+                return config.get_cover_letter_text()
+            except Exception as _cl_err:
+                logger.warning(f"Cover letter text lookup failed: {_cl_err}")
+
+        # 1. (?i)(current|previous|most recent)\s+(employer|company|workplace) / "Where have you most recently worked?" -> profile.current_company
+        _current_company_val = (profile.get("current_company") or "").strip() or "One Tech IT Solutions LLC"
         if not re.search(r"(contact|agreement|restriction|non-?compete|conflict|government|vendor|client|referr|relative|hold\s*a\s*role|senior\s*leader)", q, re.IGNORECASE) and \
-           (re.search(r"^(what\s*is\s*your\s*)?(current|previous|most\s*recent)\s+(employer|company)(\s*name)?\??$", q, re.IGNORECASE) or \
-            re.search(r"^(who\s*is\s*your\s*(current|previous)\s*(employer|company))\??$", q, re.IGNORECASE) or \
-            re.search(r"\b(name\s*of\s*(your\s*)?current\s*(employer|company)|company\s*name)\b", q, re.IGNORECASE)):
+           (re.search(r"^(what\s*is\s*your\s*)?(current|previous|most\s*recent)\s+(employer|company|workplace|organization)(\s*name)?\??$", q, re.IGNORECASE) or \
+            re.search(r"^(who\s*is\s*your\s*(current|previous|most\s*recent)\s*(employer|company|workplace))\??$", q, re.IGNORECASE) or \
+            re.search(r"\b(where\s+have\s+you\s+most\s+recently\s+worked|most\s+recent\s+workplace|most\s+recent\s+employer|name\s*of\s*(your\s*)?current\s*(employer|company)|company\s*name)\b", q, re.IGNORECASE)):
             if choices:
-                t_match = _pick(["talviro", "talviro inc"], choices)
+                t_match = _pick([_current_company_val.lower(), "one tech it solutions", "one tech"], choices)
                 if t_match:
                     return t_match
             else:
-                return "Talviro INC"
+                return _current_company_val
 
         # 2. (?i)(current|previous)\s+(job\s+title|role) -> "Software Developer"
         if re.search(r"(current|previous|most\s*recent|recent).*?(job\s*title|title|role)|what\s*is\s*your\s*(current|previous)\s*(job\s*)?title", q, re.IGNORECASE) and not re.search(r"(employer|company)", q, re.IGNORECASE):
@@ -2997,7 +3013,7 @@ class DeterministicEngine:
         if re.search(r"(async|remote\s*environment|working\s*in\s*an\s*async|practices.*remote|challenges.*remote|experience.*remote)", q, re.IGNORECASE):
             if choices:
                 return _yes(choices)
-            return "At Talviro INC, I work in a fully remote environment developing backend features, RESTful APIs, and database optimizations. For async collaboration, I rely on detailed Git/GitHub PR documentation, Dockerized reproducible environments, and automated testing to ensure clear handoffs and uninterrupted progress across distributed team members."
+            return "At One Tech IT Solutions LLC (and previously at Talviro INC), I work in a fully remote environment building TypeScript application features, database components, RESTful APIs, and Kubernetes/CI/CD deployments. For async collaboration, I rely on detailed Git/GitHub PR documentation, Dockerized reproducible environments, and automated testing to ensure clear handoffs and uninterrupted progress across distributed team members."
 
         # --- Office presence / relocation / hybrid / commute ---
         if re.search(r"(office\s*(three|3)\s*days|days?\s*per\s*week|work\s*from\s*(our|the)?\s*office|hybrid|onsite|on-site|relocat|commut)", q):
@@ -3503,12 +3519,13 @@ class GeminiSolver:
         "You are a strict data-entry bot applying for jobs on behalf of Siddhesh Sawant "
         "(Software & Data Engineer, 2+ years experience, AWS/Python/Java, based in Washington DC, Zip: 20024, requires US visa sponsorship).\n"
         "STRICT RESUME GROUNDING INVARIANTS:\n"
-        "1. Current role: Software Developer at Talviro INC (Miami, FL - Remote, Jun 2026-Present), developing backend services, RESTful APIs, SQL optimizations, Docker environments, and Claude AI tooling.\n"
-        "2. Past role: Software Dev Engineer at Amazon Web Services (AWS, Arlington, VA, Mar 2025-Mar 2026): AWS Batch, Step Functions, S3, CloudWatch, Lambda, Redshift, Python.\n"
-        "3. Research Assistant: George Mason University (Fairfax, VA, Jun 2024-Feb 2025): Python, Docker, Jupyter Notebook, spaCy.\n"
-        "4. Past role: Business Analyst at Subhash Construction (India, Jan 2021-Jan 2022): SQL, Python, Power BI, Tableau, Snowflake.\n"
-        "5. Education: Master of Science in Information Systems from George Mason University (GPA 3.71).\n"
-        "6. ANTI-HALLUCINATION: NEVER cite tools, companies, or experience not explicitly on his resume (NEVER mention Trello, Jira, Slack, etc.). Only cite his verified tools: Docker, Git, GitHub, Python, AWS, SQL, Claude, VS Code, Jupyter Notebook, Snowflake, Tableau, Power BI.\n"
+        "1. Current role: Software Developer at One Tech IT Solutions LLC (Remote, NJ, Dec 2026-Present), building TypeScript application features and database components, writing automated tests, debugging backend and data issues, and shipping updates through Kubernetes deployment pipelines.\n"
+        "2. Past role: Software Developer at Talviro INC (Remote, Miami, FL, Jun 2026-Nov 2026), building high-throughput RESTful APIs, tuning complex SQL queries, containerizing backend services with Docker across CI/CD pipelines, and owning end-to-end delivery.\n"
+        "3. Past role: Software Dev Engineer at Amazon Web Services (AWS, Arlington, VA, Mar 2025-Mar 2026): AWS Batch, Step Functions, S3, CloudWatch, Lambda, Redshift SQL, Python, MCP AI ticketing assistant.\n"
+        "4. Research Assistant: George Mason University (Fairfax, VA, Jun 2024-Feb 2025): Python, Docker, Jupyter Notebook, spaCy.\n"
+        "5. Past role: Business Analyst at Subhash Construction (India, Jan 2021-Jan 2022): SQL, Python, Power BI, Tableau, Snowflake.\n"
+        "6. Education: Master of Science in Information Systems from George Mason University (GPA 3.71).\n"
+        "7. ANTI-HALLUCINATION: NEVER cite tools, companies, or experience not explicitly on his resume. Only cite his verified tools: TypeScript, Python, SQL, AWS, Redshift, PostgreSQL, Snowflake, Docker, Kubernetes, CI/CD, XGBoost, scikit-learn, Next.js, React.js, Git, GitHub, Claude, Codex, Google Antigravity, VS Code, Jupyter Notebook, Tableau, Power BI.\n"
         "RULE 1: If single-line text, answer in under 10 words. No introductory text.\n"
         "RULE 2: If dropdown or radio, output ONLY the exact text of the best matching option from the choices list.\n"
         "RULE 3: If <textarea>, answer in 1-3 professional sentences strictly grounded in his verified resume.\n"
@@ -3846,15 +3863,15 @@ class DynamicResumeEngine:
         ),
         (
             [r"distributed", r"concurrency", r"high\s*availability", r"fault\s*tolerance", r"race\s*condition", r"dead-letter"],
-            "At AWS and Talviro I engineered distributed backend services, designing fault-tolerant architectures with automatic retries, dead-letter queues, and idempotent processing to ensure high availability."
+            "At AWS, Talviro INC, and One Tech IT Solutions LLC I engineered distributed backend services and database components, resolving AWS Batch ETL race conditions and designing fault-tolerant architectures for high availability."
         ),
         (
             [r"etl", r"data\s*pipeline", r"ingestion", r"stream", r"data\s*engineering", r"transformation"],
             "I have designed and maintained event-driven ETL data pipelines using AWS Step Functions, S3, and Python to ingest, validate, and transform high-volume data streams with strict data integrity."
         ),
         (
-            [r"ci\s*/?\s*cd", r"continuous\s*integration", r"devops", r"docker", r"container", r"deployment", r"github\s*actions"],
-            "I have practical experience configuring CI/CD pipelines, containerizing applications with Docker, and setting up automated testing and build validation to support continuous delivery."
+            [r"ci\s*/?\s*cd", r"continuous\s*integration", r"devops", r"docker", r"kubernetes", r"k8s", r"container", r"deployment", r"github\s*actions"],
+            "I ship updates through Kubernetes deployment pipelines at One Tech IT Solutions LLC and containerized backend services with Docker across CI/CD pipelines at Talviro INC, with automated tests and build validation."
         ),
         (
             [r"test", r"pytest", r"junit", r"unit\s*test", r"integration\s*test", r"quality\s*assurance", r"tdd"],
@@ -3881,8 +3898,8 @@ class DynamicResumeEngine:
             "I enforce secure coding practices including AWS IAM least-privilege roles, OAuth/JWT token workflows, API Gateway authorizers, and encryption of sensitive enterprise data in transit and at rest."
         ),
         (
-            [r"front-?end", r"react", r"javascript", r"html", r"css", r"full-?stack"],
-            "I have hands-on experience with modern front-end technologies including React, JavaScript (ES6+), HTML5, and CSS3, supporting full-stack delivery and clean UI integrations."
+            [r"front-?end", r"react", r"next\.?js", r"typescript", r"javascript", r"html", r"css", r"full-?stack", r"fundpilot"],
+            "I build TypeScript application features and database components at One Tech IT Solutions LLC, and independently built FundPilot, a local-first Next.js and TypeScript personal finance PWA with IndexedDB, WebCrypto AES-GCM encryption, Tesseract.js receipt scanning, and Recharts/Three.js dashboards."
         ),
         (
             [r"agile", r"scrum", r"sprint", r"stand-?up", r"collaboration", r"team", r"stakeholder", r"product\s*manager"],
@@ -3890,7 +3907,7 @@ class DynamicResumeEngine:
         ),
         (
             [r"debug", r"troubleshoot", r"diagnos", r"problem\s*solving", r"stack\s*trace", r"bottleneck"],
-            "I diagnose complex production issues by analyzing distributed traces and CloudWatch logs, profiling slow SQL queries in Redshift/PostgreSQL, and isolating concurrency bottlenecks to remediate root causes permanently."
+            "I diagnose complex production issues by analyzing CloudWatch logs and backend traces, rewriting slow Redshift SQL queries during on-call incidents at AWS, and isolating concurrency bottlenecks and data issues down to root cause."
         ),
         (
             [r"document", r"runbook", r"architecture\s*diagram", r"specs", r"specification"],
@@ -3898,7 +3915,7 @@ class DynamicResumeEngine:
         ),
         (
             [r"async", r"remote", r"distributed", r"collaboration", r"work\s*from\s*home", r"practices"],
-            "At Talviro INC, I work in a fully remote environment developing backend features, RESTful APIs, and database optimizations. For async collaboration, I rely on detailed Git/GitHub PR documentation, Dockerized reproducible environments, and automated testing to ensure clear handoffs and uninterrupted progress across distributed team members."
+            "At One Tech IT Solutions LLC (and previously at Talviro INC), I work in a fully remote environment building TypeScript application features, database components, RESTful APIs, and Kubernetes/CI/CD deployments. For async collaboration, I rely on detailed Git/GitHub PR documentation, Dockerized reproducible environments, and automated testing to ensure clear handoffs and uninterrupted progress across distributed team members."
         ),
         (
             [r"why\s*(?:do\s*you\s*want\s*to\s*)?work", r"why\s*(?:do\s*you\s*want\s*to\s*)?join", r"what\s*excites\s*you", r"why\s*(?:are\s*you\s*interested|this\s*role|this\s*company)"],
@@ -4117,22 +4134,7 @@ async def upload_resume(target: Union[Page, Frame, FrameLocator]) -> bool:
     Rule 15: Reads back uploaded filename from DOM to affirmatively verify upload.
     Retries once on verification failure; halts with UPLOAD_UNVERIFIED on second failure.
     """
-    resume_path = getattr(getattr(config, "settings", None), "RESUME_PATH", "") or getattr(config, "RESUME_PATH", "")
-    if not resume_path or not os.path.exists(resume_path):
-        for candidate in [
-            os.path.expanduser("~/Downloads/SiddheshSresume.pdf"),
-            os.path.expanduser("~/Downloads/SiddheshSResume.pdf"),
-            os.path.expanduser("~/Desktop/SiddheshSResume.pdf"),
-            os.path.expanduser("~/Downloads/Siddhesh_Sawant_Resume.pdf"),
-            Path(__file__).parent / "current_resume.pdf",
-        ]:
-            if Path(candidate).exists():
-                resume_path = str(candidate)
-                break
-
-    if not resume_path or not os.path.exists(resume_path):
-        logger.warning("Resume file not found.")
-        return False
+    resume_path = config.resolve_resume_path()
 
     async def _attempt_set_files() -> bool:
         explicit_selectors = [
@@ -4217,24 +4219,62 @@ async def upload_resume(target: Union[Page, Frame, FrameLocator]) -> bool:
 # ============================================================================
 async def upload_cover_letter(target: Union[Page, Frame, FrameLocator]) -> bool:
     """Attach cover letter to the appropriate file input if present."""
-    cover_path = getattr(config, "COVER_LETTER_PATH", "")
-    if not cover_path or not os.path.exists(cover_path):
+    cover_path = getattr(getattr(config, "settings", None), "COVER_LETTER_PATH", "") or getattr(config, "COVER_LETTER_PATH", "")
+    if not cover_path:
         return False
+    cover_path = os.path.expanduser(str(cover_path).strip())
+    if not os.path.isfile(cover_path):
+        raise FileNotFoundError(f"Configured cover letter file does not exist: {cover_path}")
     try:
+        explicit_selectors = [
+            'input[type="file"][id*="cover" i]',
+            'input[type="file"][name*="cover" i]',
+            'input[type="file"][data-qa*="cover" i]',
+            'input[type="file"][aria-label*="cover" i]',
+        ]
+        for sel in explicit_selectors:
+            loc = target.locator(sel).first
+            if await loc.count() > 0:
+                with _pause_watchdog("cover_letter_upload"):
+                    await loc.set_input_files(cover_path, timeout=5000)
+                _record_activity("upload: cover_letter")
+                logger.info(f"Cover letter attached to explicit selector '{sel}': {cover_path}")
+                await asyncio.sleep(FIELD_FILL_GAP_MS / 1000.0)
+                return True
+
         file_inputs = target.locator('input[type="file"]')
         count = await file_inputs.count()
         for i in range(count):
             inp = file_inputs.nth(i)
-            attrs = (await inp.get_attribute("id") or "") + " " + (await inp.get_attribute("name") or "")
-            if "cover" in attrs.lower():
+            attrs = (
+                (await inp.get_attribute("id") or "")
+                + " "
+                + (await inp.get_attribute("name") or "")
+                + " "
+                + (await inp.get_attribute("aria-label") or "")
+                + " "
+                + (await inp.get_attribute("data-qa") or "")
+            ).lower()
+            if "cover" not in attrs:
+                try:
+                    label_ctx = await inp.evaluate(
+                        """el => {
+                            const wrap = el.closest('label, .field, .application-question, .ashby-application-form-field-entry, div');
+                            return wrap ? (wrap.innerText || '') : '';
+                        }"""
+                    )
+                    attrs += " " + (label_ctx or "").lower()
+                except Exception:
+                    pass
+            if "cover" in attrs:
                 with _pause_watchdog("cover_letter_upload"):
                     await inp.set_input_files(cover_path, timeout=5000)
                 _record_activity("upload: cover_letter")
-                logger.info(f"Cover letter attached: {cover_path}")
+                logger.info(f"Cover letter attached to file input #{i}: {cover_path}")
                 await asyncio.sleep(FIELD_FILL_GAP_MS / 1000.0)
                 return True
-    except Exception:
-        pass
+    except Exception as e:
+        logger.debug(f"Cover letter upload error: {e}")
     return False
 
 
@@ -5775,8 +5815,9 @@ class HybridATSFormFiller:
 
         # 1. Personal info
         await self._ashby_personal_info(target)
-        # 2. Resume upload + parser settle time
+        # 2. Resume & optional Cover Letter upload + parser settle time
         await upload_resume(target)
+        await upload_cover_letter(target)
         await asyncio.sleep(2.0)
         # 2.5 Structured Education History section (School autocomplete, Degree, Field of Study, Start/End dates)
         await self._ashby_education_history(target)
@@ -6669,7 +6710,7 @@ class HybridATSFormFiller:
         phone_filled = await self._force_fill(target, 'input[name="phone"]', phone_val)
         if not phone_filled:
             await self._safe_fill(target, 'input[type="tel"], input[autocomplete="tel"], input[name*="phone" i], input[id*="phone" i], input[placeholder*="phone" i]', phone_val)
-        await self._force_fill(target, 'input[name="org"]', exp.get("company", "Talviro INC"))
+        await self._force_fill(target, 'input[name="org"]', exp.get("company", "One Tech IT Solutions LLC"))
         await self._force_fill(target, 'input[name="urls[LinkedIn]"]', pi.get("linkedin_url", "https://www.linkedin.com/in/sss20/"))
         await self._force_fill(target, 'input[name="urls[GitHub]"]', pi.get("github_url", "https://github.com/sids202001"))
         await self._force_fill(target, 'input[name="urls[Portfolio]"], input[name="urls[Other]"]', pi.get("portfolio_url", "https://siddhesh202001-portfolio.netlify.app"))

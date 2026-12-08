@@ -112,7 +112,7 @@ class TestGeneralConditionalAndEducationRules(unittest.TestCase):
                 "Current Company", None, is_required=True,
                 parent_question="Have you ever been terminated?", parent_answer="No"
             ),
-            "Talviro INC",
+            "One Tech IT Solutions LLC",
         )
 
     # --- 2. School-specific & current-enrollment education rules (CodeRabbit + ANY university) ---

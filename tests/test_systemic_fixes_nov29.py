@@ -61,7 +61,7 @@ class TestClosedWorldQA(unittest.TestCase):
             "What is your most recent organization?",
         ]:
             ans = DeterministicEngine.solve(q, None, is_required=True)
-            self.assertEqual(ans, "Talviro INC", f"Failed for phrasing: {q}")
+            self.assertEqual(ans, "One Tech IT Solutions LLC", f"Failed for phrasing: {q}")
 
     def test_benchling_ai_tools_question_grounded(self):
         q = "What AI tools are you currently using today and how are you using them?"

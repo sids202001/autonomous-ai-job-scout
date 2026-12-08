@@ -450,15 +450,15 @@ def solve_semantic_fact_classes(
     ):
         ai_tools = (prof.get("skills") or {}).get("ai_tools") or []
         ans_text = (
-            "I use Claude daily at Talviro INC to accelerate backend development and SQL optimization, "
-            "reviewing and testing every change before it ships. "
-            "At AWS, I helped build an internal MCP-based AI ticketing assistant for on-call issue triage, "
-            "and in my personal projects I built an autonomous agent with Google Antigravity and Gemini "
-            "backed by strict pre-submit verification gates."
+            "I use AI tooling including Claude, Codex, and Google Antigravity daily to move faster, "
+            "reviewing, verifying, and testing every output before it ships. "
+            "At AWS, I co-built an internal MCP-based AI ticketing assistant for on-call issue triage, "
+            "and in my personal projects I built an autonomous AI agent with a verification gate using "
+            "Google Antigravity and Gemini that checks every answer against verified source documents."
         )
         return VerifiedQAResult(
             answer=ans_text,
-            citations=["profile.skills.ai_tools", "fact.EXP_TALVIRO", "fact.EXP_AWS", "fact.PROJ_JOB_SCOUT"],
+            citations=["profile.skills.ai_tools", "fact.EXP_AWS_MCP_ASSISTANT", "fact.PROJ_JOB_SCOUT"],
             tier="tier1_semantic",
             reasoning=f"Grounded strictly in profile.json ai_tools ({len(ai_tools)} listed) and verified resume bullets.",
         )

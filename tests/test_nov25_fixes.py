@@ -25,9 +25,12 @@ from app.services.launch_tracker import LaunchTracker
 class TestNov25Fixes(unittest.TestCase):
     # --- 1. Canonical Resume & Fact Bank ---
     def test_candidate_facts_reflect_canonical_resume(self):
+        self.assertIn("One Tech IT Solutions LLC", CANDIDATE_FACTS["EXP_ONE_TECH"]["text"])
+        self.assertIn("Dec 2026 - Present", CANDIDATE_FACTS["EXP_ONE_TECH"]["text"])
+
         self.assertIn("Talviro INC", CANDIDATE_FACTS["EXP_TALVIRO"]["text"])
         self.assertIn("Miami, FL", CANDIDATE_FACTS["EXP_TALVIRO"]["text"])
-        self.assertIn("Jun 2026 - Present", CANDIDATE_FACTS["EXP_TALVIRO"]["text"])
+        self.assertIn("Jun 2026 - Nov 2026", CANDIDATE_FACTS["EXP_TALVIRO"]["text"])
 
         self.assertIn("Mar 2025 - Mar 2026", CANDIDATE_FACTS["EXP_AWS_VALIDATION"]["text"])
         self.assertIn(

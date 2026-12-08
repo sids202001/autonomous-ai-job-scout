@@ -69,28 +69,25 @@ EXPORT_COMPLIANCE = "No"
 VISA_STATUS = "F-1 OPT (STEM Eligible)"
 YEARS_OF_EXPERIENCE = "2"
 DESIRED_SALARY = ""
-CURRENT_COMPANY = "Talviro INC"
+CURRENT_COMPANY = "One Tech IT Solutions LLC"
 CURRENT_TITLE = "Software Developer"
-CURRENT_LOCATION = "Miami, Florida (Remote)"
-CURRENT_START_DATE = "06/2026"
+CURRENT_LOCATION = "Washington, District of Columbia, United States"
+CURRENT_START_DATE = "12/2026"
 CURRENT_END_DATE = "Present"
 CURRENT_EXPERIENCE_DESCRIPTION = (
-    "Built and optimized high-throughput RESTful APIs and complex SQL queries, reducing database execution overhead. "
-    "Containerized backend services with Docker for reproducible environments across CI pipelines. "
-    "Ship features end to end, from requirements to deployed backend services, owning testing and root-cause debugging. "
-    "Worked in an Agile team tracking tasks in Jira, using Claude daily while reviewing and testing everything before it ships."
+    "Build TypeScript application features and database components, verifying schema and data accuracy before release. "
+    "Write automated tests, debug backend and data issues, and ship updates through the team's Kubernetes deployment pipeline."
 )
 
-PREVIOUS_COMPANY = "Amazon Web Services"
-PREVIOUS_TITLE = "Software Dev Engineer"
-PREVIOUS_LOCATION = "Arlington, VA"
-PREVIOUS_START_DATE = "03/2025"
-PREVIOUS_END_DATE = "03/2026"
+PREVIOUS_COMPANY = "Talviro INC"
+PREVIOUS_TITLE = "Software Developer"
+PREVIOUS_LOCATION = "Remote (Miami, FL)"
+PREVIOUS_START_DATE = "06/2026"
+PREVIOUS_END_DATE = "11/2026"
 PREVIOUS_EXPERIENCE_DESCRIPTION = (
-    "Built an automated validation framework with Step Functions, Batch, Lambda, and S3 that stops invalid data before it reaches production, and fixed race conditions in AWS Batch jobs failing ETL pipelines intermittently. "
-    "Built monitoring and alerting with CloudWatch and Lambda that cut failure detection from hours to minutes. "
-    "Helped build an internal MCP-based AI ticketing assistant that handles issue triage during on-call rotations. "
-    "Diagnosed performance bottlenecks in slow on-call incidents by rewriting Redshift and PostgreSQL queries, and built backend services and RESTful APIs with IAM and API Gateway."
+    "Built high-throughput RESTful APIs and tuned complex SQL queries to cut database overhead. "
+    "Containerized backend services with Docker so environments stayed consistent across CI/CD pipelines. "
+    "Owned backend feature delivery from requirements through production release and tracked production issues down to root cause."
 )
 
 NOTICE_PERIOD = "2 weeks"
@@ -106,38 +103,40 @@ RESUME_TEXT = """Siddhesh Santosh Sawant
 United States | +1 (445) 208-2299
 
 Professional Summary
-Software & Data Engineer with backend and data experience at AWS and Talviro, from automated validation frameworks to backend features. I take a business problem end to end into clear, well-tested, extensible code that works across multiple components, and I debug production issues down to root cause. AI speeds up my work, it does not do my thinking: I use it daily to code faster, then I verify, test, and take responsibility for the result.
+Software & Data Engineer (ex-AWS) with end-to-end experience across backend services, cloud data pipelines, SQL analytics, and executive BI reporting. Builds well-tested, extensible systems and debugs production and data issues down to root cause. Uses AI tooling daily to move faster, with every output verified and tested before it ships. Cut AWS failure detection from hours to minutes, resolved Batch ETL race conditions, drove 25% operational efficiency gains through SQL/Python analytics, and deployed LLM-powered web applications and verification-gated AI agents.
 
 Work Experience
-Talviro INC | Software Developer, Remote (Miami, FL) | Jun 2026 – Present
-• Built and optimized high-throughput RESTful APIs and complex SQL queries, reducing database execution overhead.
-• Containerized backend services with Docker for reproducible environments across CI pipelines.
-• Ship features end to end, from requirements to deployed backend services.
-• Own testing and debugging end to end, including root-cause analysis on production issues.
-• Worked in an Agile team, tracking tasks and issues in Jira.
-• Use Claude daily to build backend changes faster, reviewing and testing everything it writes before it ships.
+One Tech IT Solutions LLC | Software Developer, Remote (NJ) | Dec 2026 – Present
+• Build TypeScript application features and database components, verifying schema and data accuracy before release.
+• Write automated tests, debug backend and data issues, and ship updates through the team's Kubernetes deployment pipeline.
+
+Talviro INC | Software Developer, Remote (Miami, FL) | Jun 2026 – Nov 2026
+• Built high-throughput RESTful APIs and tuned complex SQL queries to cut database overhead.
+• Containerized backend services with Docker so environments stayed consistent across CI/CD pipelines.
+• Owned backend feature delivery from requirements through production release and tracked production issues down to root cause.
 
 Amazon Web Services | Software Dev Engineer, Arlington, VA | Mar 2025 – Mar 2026
-• Built an automated validation framework with Step Functions, Batch, Lambda, and S3 that stops invalid data before it reaches production.
-• Fixed race conditions in AWS Batch jobs that were failing ETL pipelines intermittently.
-• Automated supply chain reporting and data analysis with Python scripts for infra supply chain automation, flagging inventory anomalies and improving fulfillment visibility.
-• Built monitoring and alerting with CloudWatch and Lambda that cut failure detection from hours to minutes.
-• Helped build an internal MCP-based AI ticketing assistant that handles issue triage during on-call rotations.
-• Diagnosed performance bottlenecks in slow on-call incidents by rewriting Redshift and PostgreSQL queries.
-• Built and maintained backend services and RESTful APIs, with access controlled through IAM and API Gateway.
+• Built an automated validation framework on Step Functions, AWS Batch, Lambda, and S3 to block invalid data before it reached production.
+• Tracked down and fixed concurrency race conditions in AWS Batch jobs causing intermittent ETL pipeline failures.
+• Set up CloudWatch and Lambda alerting that dropped pipeline failure detection from hours to minutes.
+• Rewrote slow Redshift SQL queries during on-call incidents to clear reporting and database performance bottlenecks.
+• Developed and maintained backend services and RESTful APIs secured with IAM and API Gateway.
+• Co-built an internal MCP-based AI ticketing assistant for on-call issue triage.
+• Wrote Python scripts to automate infra supply-chain reporting and data analysis, flag inventory anomalies, and improve fulfillment visibility.
 
 George Mason University | Research Assistant, Fairfax, VA | Jun 2024 – Feb 2025
-• Ran data analysis and ML research on large-scale automated assessment methods.
-• Mentored students in NLP and data analysis with Python (spaCy, NLTK).
-• Set up shared Docker and Jupyter environments so the team's research ran the same way on every machine.
+• Ran large-scale data analysis and ML research on automated assessment methods and mentored students in Python NLP and data analysis (spaCy, NLTK).
+• Set up shared Docker and Jupyter environments so the team's notebooks and analyses ran identically on every machine.
 
 Subhash Construction | Business Analyst, Mumbai, India | Jan 2021 – Jan 2022
-• Analyzed operational and financial data with SQL and Python, improving efficiency by 25% and cutting operational inefficiencies by 20%.
-• Built Power BI and Tableau KPI dashboards on Snowflake models with advanced SQL (CTEs, window functions) covering revenue, cost, and resource use.
+• Analyzed operational and financial datasets in SQL and Python, lifting efficiency by 25% and cutting operational waste by 20%.
+• Built Power BI and Tableau KPI dashboards over Snowflake models with advanced SQL (CTEs, window functions) tracking revenue, cost, and resource use.
 
 Technical Projects
-• Autonomous AI Job Scout: Built an autonomous agent using Google Antigravity that applies to jobs on my behalf, 24/7. Every answer is written only from my real resume, GitHub, and portfolio, and a pre-submit verification gate audits every field before anything is sent. Live on Greenhouse, Lever, and Ashby, with a full audit trail in SQLite and evidence receipts on Telegram. Tech: Python, Playwright, Gemini, PyPDF2, FastAPI, SQLite, Telegram.
-• Algorithmic Stock Analyzer: Full-stack market intelligence platform on a Flask API with live yfinance quotes, Wilder's RSI, MACD, SMA, SciPy find_peaks chart patterns, and a DCF engine on audited SEC EDGAR fundamentals with a margin of safety, plus a Telegram /scan bot and an LLM layer grounded in verified numbers.
+• Autonomous AI Agent with Verification Gate: Built an autonomous agent using Google Antigravity that generates answers grounded only in verified source documents. A verification gate checks every answer against those sources, so it cannot invent facts. Every run is logged in SQLite and reported on Telegram with evidence receipts. Tech: Python, Playwright, Gemini, PyPDF2, FastAPI, SQLite, Telegram.
+• Algorithmic Stock Analyzer: Built a full-stack market intelligence platform on a Flask API with live yfinance quotes and zero market-data API keys: Wilder's RSI, MACD and SMA, SciPy find_peaks chart patterns, and a DCF engine on audited SEC EDGAR fundamentals with a margin of safety, plus a Telegram /scan bot and an LLM layer grounded in verified numbers.
+• COVID-19 Data Analysis & Machine Learning: Cleaned and explored global COVID-19 data with Python (pandas, NumPy), running correlation and statistical analysis; built Random Forest, Gradient Boosting, and XGBoost models with scikit-learn evaluated with R-squared and MSE, with interactive Plotly charts and choropleth maps.
+• FundPilot (Local-First Personal Finance PWA): Built a local-first personal finance PWA in Next.js, TypeScript, and IndexedDB with client-side WebCrypto AES-GCM encryption, PIN key derivation, recovery phrase backup, file-based cross-device sync, on-device receipt scanning with Tesseract.js, integer-based multi-currency math, and interactive net-worth dashboards in Recharts and Three.js.
 • Itemized Bill & Expense Splitter: Zero-dependency browser-only bill splitter in Vanilla ES6+ and Tailwind CSS with 4 split modes, cent-exact rounding, real-time receipt audit log, and WhatsApp/CSV export (loads in under 50ms).
 
 Education
@@ -145,13 +144,13 @@ Education
 • University of Mumbai | B.E. Information Technology, GPA 3.3/4.0 | Aug 2018 – Aug 2022
 
 Skills
-Languages: Python, SQL, C++, JavaScript, TypeScript, Java, R
-Databases: PostgreSQL, MongoDB, Redshift, Snowflake, SQLite, DynamoDB
-Cloud & Data: AWS (S3, EC2, Lambda, Step Functions, Batch, API Gateway, CloudWatch, IAM, ECS, EBS, Redshift, DynamoDB), ETL Pipelines, Workflow Orchestration, Data Validation, Distributed Systems
-Frameworks: React.js, Node.js, Express.js, Flask, FastAPI, Pandas, NumPy, SciPy, scikit-learn, yfinance, Playwright, PyPDF2
-AI Tools: LLM Integration, Agentic AI, RAG, MCP, Google Antigravity, Model Evaluation, Codex
-Quality & Testing: Automated Validation, Root-Cause Analysis, Production Monitoring, Testing & Debugging
-Tools: Docker, Git, Jira, JSON, Linux/Unix, CI/CD, Power BI, Tableau, Excel, Matplotlib, Plotly, Telegram"""
+Languages: Python, SQL, JavaScript, TypeScript, Java, R, C++
+Databases: PostgreSQL, MongoDB, Redshift, Snowflake, SQLite, DynamoDB, Query Optimization
+Cloud & Data: AWS (S3, EC2, Lambda, Step Functions, Batch, API Gateway, CloudWatch, IAM, ECS, EBS), ETL Pipelines, Workflow Orchestration, Data Validation, Distributed Systems
+Frameworks: React.js, Node.js, Express.js, Flask, FastAPI, RESTful APIs, Pandas, NumPy, SciPy, scikit-learn, XGBoost, yfinance, Playwright
+AI Tools: LLM Integration, Agentic Workflows, RAG, MCP (Model Context Protocol), Google Antigravity, Claude, Codex, Model Evaluation, Output Evaluation
+Quality & Testing: Automated Validation, Pytest, Root-Cause Analysis, Production Monitoring, Testing & Debugging
+Tools: Docker, Kubernetes, Git, VS Code, Jira, JSON, Linux/Unix, CI/CD Pipelines, Power BI, Tableau, Excel, Matplotlib, Plotly"""
 
 # Format all facts for AI Prompt
 PROFILE_FACTS = f"""
@@ -213,7 +212,7 @@ FAST_PATH_PATTERNS = [
 
     # --- 3. WORK EXPERIENCE & METRICS ---
     (r"\b(how\s*many\s*years|years\s*of.*experience|post[\s-]college.*experience|total\s*years|relevant.*experience|software.*experience|work\s*experience\s*years|years\s*in\s*industry|years\s*of\s*work)\b", YEARS_OF_EXPERIENCE),
-    (r"\b(current\s*or\s*previous\s*employer|current\s*employer|previous\s*employer|name\s*of\s*(your\s*)?current(\s*\(or\s*most\s*recent\))?\s*company|current\s*company|most\s*recent\s*company|employer)\b", CURRENT_COMPANY),
+    (r"\b(where\s+have\s+you\s+most\s+recently\s+worked|most\s+recent\s+workplace|current\s*or\s*previous\s*employer|current\s*employer|previous\s*employer|name\s*of\s*(your\s*)?current(\s*\(or\s*most\s*recent\))?\s*company|current\s*company|most\s*recent\s*company|employer)\b", CURRENT_COMPANY),
     (r"\b(current\s*or\s*previous\s*job\s*title|current\s*title|job\s*title|most\s*recent\s*title|role\s*title)\b", CURRENT_TITLE),
     (r"\bjob\s*duties\b|\brole\s*description\b|\bwork\s*experience\s*description\b|\bresponsibilities\b|\bjob\s*summary\b", CURRENT_EXPERIENCE_DESCRIPTION),
     (r"\bemployment\s*start\b|\bjob\s*start\b|\bstart\s*date\b.*\b(company|job|work)\b", CURRENT_START_DATE),
@@ -282,7 +281,7 @@ FAST_PATH_PATTERNS = [
 
     # --- 8. BEHAVIORAL, ESSAY & CREATIVE PROMPTS ---
     (r"\b(two\s*software\s*engineer\s*roles|forward\s*deployed\s*software\s*engineer|confirm\s*that\s*you\s*are\s*interested\s*in\s*the\s*forward\s*deployed)\b", "I confirm that I am interested in the Forward Deployed Software Engineer role at Palantir, where I can apply my backend engineering and distributed data pipeline experience on the front lines to solve mission-critical customer problems."),
-    (r"\b(three\s*numbers\s*that\s*describe\s*you|3\s*numbers\s*that\s*describe\s*you|stat\s*from\s*your\s*life)\b", "1) 3.71 — My graduate GPA at George Mason University, reflecting academic discipline and rigorous analytical problem solving. 2) 2 — Years of hands-on software & data engineering experience building resilient AWS backend systems and distributed ETL pipelines at Amazon Web Services and Talviro. 3) 99.9% — The ETL pipeline reliability achieved at AWS after eliminating race conditions in AWS Batch and designing automated Step Functions validation frameworks."),
+    (r"\b(three\s*numbers\s*that\s*describe\s*you|3\s*numbers\s*that\s*describe\s*you|stat\s*from\s*your\s*life)\b", "1) 3.71 — My graduate GPA at George Mason University, reflecting academic discipline and rigorous analytical problem solving. 2) 25% — The operational efficiency lift I drove through SQL and Python analytics over Snowflake models. 3) 2+ — Years of hands-on software & data engineering experience across One Tech IT Solutions LLC, Talviro INC, and Amazon Web Services."),
     (r"\b(unreasonable\s*amount\s*about|nothing\s*to\s*do\s*with\s*technology|non-?technical\s*topic|hobby\s*or\s*passion)\b", "I know an unreasonable amount about Chess strategy and opening theory. I have spent years studying classical grandmaster games, pawn structure dynamics, and endgame calculation. Understanding how subtle positional moves compound into decisive advantages has deeply shaped how I approach structured problem solving and long-term decision making."),
     (r"\b(security\s*tool|security\s*feature|security\s*product|security-?relevant)\b", "At Amazon Web Services, I engineered an automated IAM role least-privilege validation and encryption verification module for distributed ETL pipelines using AWS Step Functions, Lambda, and CloudWatch. My contribution automated the continuous inspection of S3 staging buckets and batch processing containers to enforce KMS customer-managed key encryption and zero-trust IAM policy checks, preventing data leakage and eliminating pipeline permission errors across multi-tenant environments."),
     (r"\b(favorite\s*project|proudest\s*accomplishment|greatest\s*achievement|key\s*project|challenging\s*project|complex\s*project|difficult\s*bug|complex\s*bug|bug\s*you\s*debugged)\b", "At Amazon Web Services, I designed an automated validation framework using AWS Step Functions and S3 that eliminated race conditions in AWS Batch ETL pipelines, improving stability and reducing mean time to detect failures from hours to minutes."),
@@ -354,6 +353,14 @@ def get_ai_answer(question_text: str, options: list[str] = None, field_type: str
             logger.info(f"Fast path match for '{pattern}' -> '{answer}'")
             return answer
             
+    # Cover letter text field -> insert verified cover letter text before essay fallback
+    if not options and re.search(r"\bcover\s*letter\b", q_lower) and not re.search(r"\b(upload|attach|file|pdf)\b", q_lower):
+        try:
+            import config as _cfg
+            return _cfg.get_cover_letter_text()
+        except Exception:
+            return ""
+
     # Check "Why company/role", Cover letter, "About yourself"
     # Grounded Open-Text Answer Writer for any open-text question (except Hard Limits in 4).
     try:
@@ -366,7 +373,11 @@ def get_ai_answer(question_text: str, options: list[str] = None, field_type: str
         return ""
     
     if re.search(r"\bcover\s*letter\b", q_lower):
-        return ""
+        try:
+            import config as _cfg
+            return _cfg.get_cover_letter_text()
+        except Exception:
+            return ""
         
     if re.search(r"\btell\s*us\s*about\s*yourself\b|\badditional\s*information\b|\bmake\s*you\s*a\s*good\s*fit\b|\bdescribe\s*(your|yourself)\b|\babout\s*you\b", q_lower):
         return ""
