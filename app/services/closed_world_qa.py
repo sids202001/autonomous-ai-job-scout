@@ -463,6 +463,35 @@ def solve_semantic_fact_classes(
             reasoning=f"Grounded strictly in profile.json ai_tools ({len(ai_tools)} listed) and verified resume bullets.",
         )
 
+    # --- CLASS 5b: Owned Skill / Production Code Yes/No (strictly grounded in profile.json skills) ---
+    if clean_choices and _match_choice_yes(clean_choices) and re.search(
+        r"\b(?:have\s+you\s+(?:written|used|worked\s+with|built|deployed|developed)|"
+        r"do\s+you\s+have\s+(?:hands-?on\s+|production\s+)?experience\s+(?:with|in|using))\b",
+        q_low,
+    ) and not re.search(r"\b(?:years?|how\s+many|rate|scale\s+of|lead|managed|architect\s+at)\b", q_low):
+        skills_obj = prof.get("skills") or {}
+        owned_skills = []
+        for cat, items in skills_obj.items():
+            if isinstance(items, list):
+                for s in items:
+                    tok = str(s).strip().lower()
+                    if len(tok) >= 2:
+                        owned_skills.append((cat, tok))
+        matched_skill = None
+        for cat, tok in owned_skills:
+            if re.search(rf"(?<![a-z0-9]){re.escape(tok)}(?![a-z0-9])", q_low):
+                matched_skill = (cat, tok)
+                break
+        if matched_skill:
+            ans_yes = _match_choice_yes(clean_choices)
+            if ans_yes:
+                return VerifiedQAResult(
+                    answer=ans_yes,
+                    citations=[f"profile.skills.{matched_skill[0]}"],
+                    tier="tier1_semantic",
+                    reasoning=f"Candidate has verified production experience with '{matched_skill[1]}' in profile.json.",
+                )
+
     # --- CLASS 6: Truthfulness / Accuracy / Values Attestation (e.g. Sierra) ---
     if re.search(
         r"\b(?:information\s+(?:i\s+(?:provide|have\s+provided|submit|entered))\s+is\s+true|"

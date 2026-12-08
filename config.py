@@ -49,8 +49,8 @@ class Settings:
     RELOCATION_WILLINGNESS: str = os.getenv("RELOCATION_WILLINGNESS", "")
     GEMINI_API_KEY: str = os.getenv("GEMINI_API_KEY", "")
 
-    # Auto-submit configuration
-    AUTO_SUBMIT: bool = os.getenv('AUTO_SUBMIT', 'true').lower() == 'true'
+    # Auto-submit configuration (replaced by Telegram approval gate by default)
+    AUTO_SUBMIT: bool = os.getenv('AUTO_SUBMIT', 'false').lower() == 'true'
 
     # Deterministic inter-field pacing (ms)
     FIELD_FILL_GAP_MS: int = int(os.getenv('FIELD_FILL_GAP_MS', '600'))
@@ -70,8 +70,8 @@ class Settings:
     MAX_DELAY_BETWEEN_APPLICATIONS: int = int(os.getenv("MAX_APPLY_DELAY_SECONDS", "150"))  # FIXED 150s — no jitter
     MIN_FORM_FILL_DURATION_SECONDS: int = int(os.getenv("MIN_FORM_FILL_DURATION_SECONDS", "25")) # Human interaction duration
 
-    # Manual Approval Gate
-    REQUIRE_MANUAL_APPROVAL: bool = os.getenv("REQUIRE_MANUAL_APPROVAL", "false").lower() == "true"
+    # Manual Approval Gate (Nov 26 rule: send Telegram card + wait for user approval before filling/submitting)
+    REQUIRE_MANUAL_APPROVAL: bool = os.getenv("REQUIRE_MANUAL_APPROVAL", "true").lower() == "true"
 
     # Universal Common Profile Keys
     YEARS_OF_EXPERIENCE: str = os.getenv("YEARS_OF_EXPERIENCE", "2")

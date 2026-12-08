@@ -2788,6 +2788,11 @@ class DeterministicEngine:
             return solve_how_did_you_hear(raw_question, choices, is_required=is_required)
 
         # Conditional Follow-ups: Referral / Employee / Other / Conference / Event Specification
+        if re.search(r"\bif\s+other\b.*\bspecify\b|\bplease\s+specify\b.*\bother\b", q, re.IGNORECASE) and (
+            (parent_answer and str(parent_answer).strip().lower() == "other")
+            or (parent_question and re.search(r"hear|source|find", str(parent_question), re.IGNORECASE))
+        ):
+            return "Company Website"
         if is_conditional_followup_question(raw_question, parent_question=parent_question, parent_answer=parent_answer):
             # Candidate applied independently via official ATS board and has no referral from an employee, conference, or 'Other'
             return "N/A" if is_required else ""
@@ -2887,6 +2892,42 @@ class DeterministicEngine:
                 if c_match:
                     return c_match
             return "Washington, DC"
+
+        # Relocation Duration / Timeline Guard (NEVER type "Yes" into a duration field!)
+        if re.search(r"relocat", q, re.IGNORECASE) and re.search(r"(estimated\s+time|how\s+long|how\s+much\s+time|timeline|time\s*frame|duration|weeks?\s+or\s+months?)", q, re.IGNORECASE):
+            reloc_time = (profile.get("preferences") or {}).get("relocation_timeline")
+            if reloc_time:
+                return str(reloc_time)
+            if is_required:
+                raise FormHaltException(
+                    "UNMAPPED_SCREENING_QUESTION",
+                    f"Relocation duration/timeline is not specified in profile.json for required question: '{raw_question}'.",
+                    question=raw_question,
+                    choices=choices,
+                )
+            return ""
+
+        # Zero-experience domain questions (e.g. flight hours -> 0 Hours when zero option offered)
+        if re.search(r"\b(?:flight\s+hours|total\s+flight\s+hours|flying\s+hours|clinical\s+hours|cdl\s+years)\b", q, re.IGNORECASE):
+            if choices:
+                z = _pick(["0 hours", "0", "none", "none of the above", "no experience"], choices)
+                if z:
+                    return z
+            return "0"
+
+        # Credential / license groups -> None of the above when candidate holds none
+        if re.search(r"\b(?:pilot\s+certificates?|aviation\s+training|ratings?\b.*completed|professional\s+licenses?)\b", q, re.IGNORECASE):
+            if choices:
+                n = _pick(["none of the above", "none", "not applicable", "n/a"], choices)
+                if n:
+                    return n
+
+        # Gender same as biological sex registered at birth -> Yes (from Cisgender canonical)
+        if re.search(r"\b(?:gender\s+you\s+identify\s+with\s+(?:the\s+)?same\s+as.*birth|same\s+as\s+(?:the\s+)?(?:biological\s+)?sex\s+registered\s+at\s+birth|gender\s+identity.*match.*sex\s+assigned\s+at\s+birth)\b", q, re.IGNORECASE):
+            sc = profile.get("screening_canonical") or {}
+            is_cis = str(sc.get("cisgender", "")).strip().lower() == "yes" or "cisgender" in str(sc.get("gender_identity", "")).strip().lower()
+            if is_cis:
+                return _yes(choices)
 
         # Relocation / Commutable Proximity to Office
         if re.search(r"(proximity.*office|commutable\s*proximity|open\s*to\s*relocating|willing\s*to\s*relocate|relocat.*employment)", q, re.IGNORECASE):
@@ -3143,10 +3184,12 @@ class DeterministicEngine:
                 ], choices) or _no(choices)
             return v
 
-        # --- EEO: Disability ---
+        # --- EEO: Disability (held at "Prefer not to say" until confirmed by candidate) ---
         if re.search(r"\bdisabilit", q):
-            d = comp.get("disability_status", "No, I do not have a disability")
+            d = str(comp.get("disability_status", "Prefer not to say")).strip()
             if choices:
+                if any(k in d.lower() for k in ("prefer not", "decline", "do not wish", "don't wish")):
+                    return _pick(["prefer not to say", "i do not wish to answer", "i don't wish to answer", "decline to self-identify", "decline"], choices) or d
                 return _pick(["do not have", "no, i do not", "no, i don't", d.lower()[:20]], choices) or _no(choices)
             return d
 
@@ -4026,8 +4069,18 @@ class DynamicResumeEngine:
                     return c
             return clean_choices[0]
 
-        # 7. CORE INVARIANT: Disability
+        # 7. CORE INVARIANT: Disability (respects profile.json -> Prefer not to say until confirmed)
         if re.search(r"\bdisabilit", q_low, re.IGNORECASE):
+            try:
+                from app.services.candidate_truth import derive_candidate_constants
+                _dis_pref = derive_candidate_constants().get("DISABILITY_STATUS", "Prefer not to say").lower()
+            except Exception:
+                _dis_pref = "prefer not to say"
+            if any(k in _dis_pref for k in ("prefer not", "decline", "do not wish", "don't wish")):
+                for c in clean_choices:
+                    c_low = c.lower().strip()
+                    if any(k in c_low for k in ["prefer not to say", "i do not wish to answer", "i don't wish to answer", "decline to self-identify", "decline"]):
+                        return c
             for c in clean_choices:
                 c_low = c.lower().strip()
                 if any(k in c_low for k in ["do not have a disability", "no, i do not", "no, i don't"]):
@@ -4984,7 +5037,7 @@ class SafetyAuditor:
                 if await val_el.count() > 0:
                     report["disability_status"] = (await val_el.text_content()).strip()
             if report["disability_status"] == "UNKNOWN":
-                report["disability_status"] = comp.get("disability_status", "No, I do not have a disability")
+                report["disability_status"] = comp.get("disability_status", "Prefer not to say")
 
             # Previous Employment Audit
             emp_conts = await target.locator('.select__container:has-text("employed"), .select__container:has-text("contract")').all()
@@ -5831,6 +5884,14 @@ class HybridATSFormFiller:
         await self._ashby_checkboxes(target)
         # 7. Yes/No toggles — LAST
         await self._ashby_toggles(target)
+        # 8. Semantic Plan -> Readback -> Repair pass (catches standalone consent checkboxes, company!=location, duration!=Yes, Source=Other specify, 0 Hours, None of the above)
+        try:
+            from app.services.form_engine import extract_form_model, plan_form_answers, readback_and_repair
+            _fm = await extract_form_model(target, ats="ashby")
+            _pl = plan_form_answers(_fm, profile=self.profile)
+            await readback_and_repair(target, _fm, _pl, max_repairs=2)
+        except Exception as _fe_err:
+            logger.debug(f"Ashby post-fill readback/repair notice: {_fe_err}")
 
     async def _ashby_personal_info(self, t):
         pi = self.pi
@@ -6703,13 +6764,18 @@ class HybridATSFormFiller:
                 break
         await asyncio.sleep(1.0)
 
-        # 2. Enforce canonical contact info
-        await self._force_fill(target, 'input[name="name"]', pi.get("full_name", "Siddhesh Sawant"))
+        # 2. Enforce canonical contact info (commit Lever location autocomplete BEFORE org so dropdown never covers Current company!)
+        await self._force_fill(target, 'input[name="name"]', pi.get("full_name", "Siddhesh Santosh Sawant"))
         await self._force_fill(target, 'input[name="email"]', pi.get("email", ""))
         phone_val = pi.get("phone", "(445) 208-2299")
         phone_filled = await self._force_fill(target, 'input[name="phone"]', phone_val)
         if not phone_filled:
             await self._safe_fill(target, 'input[type="tel"], input[autocomplete="tel"], input[name*="phone" i], input[id*="phone" i], input[placeholder*="phone" i]', phone_val)
+        try:
+            from app.services.form_engine import commit_lever_location_autocomplete
+            await commit_lever_location_autocomplete(target, pi.get("location", "Washington, District of Columbia, United States"))
+        except Exception as _loc_err:
+            logger.debug(f"Lever location autocomplete commit notice: {_loc_err}")
         await self._force_fill(target, 'input[name="org"]', exp.get("company", "One Tech IT Solutions LLC"))
         await self._force_fill(target, 'input[name="urls[LinkedIn]"]', pi.get("linkedin_url", "https://www.linkedin.com/in/sss20/"))
         await self._force_fill(target, 'input[name="urls[GitHub]"]', pi.get("github_url", "https://github.com/sids202001"))

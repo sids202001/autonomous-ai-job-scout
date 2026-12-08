@@ -47,6 +47,24 @@ GRAD_WINDOW_DESC_PATTERNS = [
 ]
 
 
+LICENSE_BAR_TITLE_PATTERNS = [
+    r"\bremote\s+pilot(?:ing)?\b",
+    r"\b(?:test\s+)?pilot\b(?!\s*(?:program|project|customer|deployment|initiative))",
+    r"\bflight\s+(?:instructor|test\s+pilot|operations\s+pilot)\b",
+    r"\bregistered\s+nurse\b|\b\bRN\b|\bnurse\s+practitioner\b|\bphysician\b|\bpharmacist\b",
+    r"\bcommercial\s+driver\b|\bCDL\b",
+    r"\b(?:corporate|patent|trial|litigation)\s+(?:attorney|lawyer|counsel)\b",
+]
+
+LICENSE_BAR_DESC_PATTERNS = [
+    r"\bfaa\s+(?:part\s+107(?:\s+remote\s+pilot)?|private|commercial|airline\s+transport|flight\s+instructor|remote\s+pilot)\s+(?:pilot\s+)?(?:certificate|license|rating)\b",
+    r"\b(?:requires?|must\s+hold|must\s+possess|current|active|valid)\s+(?:an?\s+)?(?:faa\s+)?(?:part\s+107(?:\s+remote\s+pilot)?|private\s+pilot|commercial\s+pilot|atp|cfi|ppl|remote\s+pilot)\s+(?:certificate|license|rating)\b",
+    r"\bminimum\s+of\s+\d+\+?\s*(?:total\s+)?flight\s+hours\b",
+    r"\b\d+\+?\s*(?:total\s+)?flight\s+hours\s+(?:required|minimum)\b",
+    r"\b(?:active|valid|current)\s+(?:cpa|bar\s+admission|pe\s+license|rn\s+license|md\s+license|cdl)\s+(?:is\s+)?required\b",
+]
+
+
 def evaluate_jd_eligibility(
     title: str,
     description: str = "",
@@ -103,5 +121,19 @@ def evaluate_jd_eligibility(
         m = re.search(pat, combined_low, re.IGNORECASE)
         if m:
             return False, "JD_INELIGIBLE", f"Graduation-year window mismatch in JD: '{m.group(0)}' (candidate graduated May 2024)"
+
+    # 4. License / certificate / piloting requirement absent from candidate record
+    candidate_licenses = set()
+    if profile and isinstance(profile.get("licenses"), list):
+        candidate_licenses = {str(x).strip().lower() for x in profile["licenses"] if str(x).strip()}
+    if not candidate_licenses:
+        for pat in LICENSE_BAR_TITLE_PATTERNS:
+            m = re.search(pat, t_low, re.IGNORECASE)
+            if m:
+                return False, "JD_INELIGIBLE", f"License/certificate role bar in title: '{m.group(0)}' (no pilot/professional license on candidate record)"
+        for pat in LICENSE_BAR_DESC_PATTERNS:
+            m = re.search(pat, combined_low, re.IGNORECASE)
+            if m:
+                return False, "JD_INELIGIBLE", f"Required license/certificate detected in JD: '{m.group(0)}' (not on candidate record)"
 
     return True, "ELIGIBLE", ""

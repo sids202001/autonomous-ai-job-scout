@@ -161,6 +161,11 @@
     "ms_graduation_year": 2024,
     "be_graduation_year": 2022
   },
+  "licenses": [],
+  "document_hashes": {
+    "resume_sha256": "<sha256>",
+    "cover_letter_sha256": "<sha256>"
+  },
   "resume_path": "/path/to/Resume.pdf",
   "cover_letter_path": "/path/to/CoverLetter.pdf"
 }
