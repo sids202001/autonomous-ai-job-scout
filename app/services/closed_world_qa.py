@@ -165,6 +165,74 @@ def build_fact_ledger(profile: Optional[Dict[str, Any]] = None) -> Dict[str, str
         "Master's Degree" if has_masters else ("Bachelor's Degree" if has_bachelors else "Unknown")
     )
 
+    # Derived graduation & education records (most recent + named MS/BE degrees)
+    try:
+        from app.services.label_and_derivation import _select_education_record, compute_employment_metrics
+        recent_edu, _ = _select_education_record("graduation year", edu_list)
+        if recent_edu:
+            ledger["derived.most_recent_graduation_year"] = str(recent_edu.get("end_year") or "2024")
+            ledger["derived.most_recent_graduation_month"] = str(recent_edu.get("end_month") or "May")
+            ledger["derived.most_recent_graduation_date"] = str(recent_edu.get("end_date") or "May 2024")
+            ledger["derived.most_recent_school"] = str(recent_edu.get("school") or "")
+            ledger["derived.most_recent_degree"] = str(recent_edu.get("degree_level") or recent_edu.get("degree") or "")
+            ledger["derived.most_recent_major"] = str(recent_edu.get("major") or recent_edu.get("discipline") or "")
+            ledger["derived.most_recent_degree_and_major"] = f"M.S. in {ledger['derived.most_recent_major']}" if "master" in ledger["derived.most_recent_degree"].lower() else f"{ledger['derived.most_recent_degree']} in {ledger['derived.most_recent_major']}"
+            if recent_edu.get("gpa"):
+                ledger["derived.most_recent_gpa"] = str(recent_edu["gpa"])
+        ms_edu, _ = _select_education_record("master george mason", edu_list)
+        if ms_edu:
+            ledger["derived.ms_graduation_year"] = str(ms_edu.get("end_year") or "2024")
+            ledger["derived.ms_graduation_month"] = str(ms_edu.get("end_month") or "May")
+            ledger["derived.ms_graduation_date"] = str(ms_edu.get("end_date") or "May 2024")
+            ledger["derived.ms_school"] = str(ms_edu.get("school") or "")
+            ledger["derived.ms_degree_and_major"] = f"M.S. in {ms_edu.get('major') or ms_edu.get('discipline') or 'Information Systems'}"
+            ledger["derived.ms_gpa"] = str(ms_edu.get("gpa") or "")
+        be_edu, _ = _select_education_record("bachelor mumbai", edu_list)
+        if be_edu:
+            ledger["derived.be_graduation_year"] = str(be_edu.get("end_year") or "2022")
+            ledger["derived.be_graduation_month"] = str(be_edu.get("end_month") or "August")
+            ledger["derived.be_graduation_date"] = str(be_edu.get("end_date") or "Aug 2022")
+            ledger["derived.be_school"] = str(be_edu.get("school") or "")
+            ledger["derived.be_degree_and_major"] = f"B.E. in {be_edu.get('major') or be_edu.get('discipline') or 'Information Technology'}"
+            ledger["derived.be_gpa"] = str(be_edu.get("gpa") or "")
+
+        emp_metrics = compute_employment_metrics(prof)
+        ledger["derived.years_of_experience_total"] = str(emp_metrics["total_years_int"])
+        ledger["derived.years_of_experience_total_exact"] = str(emp_metrics["total_years_exact"])
+        ledger["derived.years_of_experience_software_eng"] = str(emp_metrics["swe_years_int"])
+        ledger["derived.years_of_experience_post_ms"] = str(emp_metrics["post_ms_years_exact"])
+        if emp_metrics["previous_employer"]:
+            ledger["derived.previous_employer"] = emp_metrics["previous_employer"]
+        all_emps = [ent["company"] for ent in emp_metrics["entries"] if ent.get("company")]
+        if all_emps:
+            ledger["derived.all_employers"] = ", ".join(all_emps)
+        for ent in emp_metrics["entries"]:
+            i = ent["index"]
+            ledger[f"derived.experience[{i}].date_range"] = ent["date_range"]
+            ledger[f"derived.experience[{i}].duration_months"] = str(ent["duration_months"])
+    except Exception:
+        pass
+
+    langs = prof.get("languages") or sc.get("languages_spoken") or []
+    if langs:
+        ledger["derived.languages_spoken"] = ", ".join(str(x) for x in langs)
+
+    skills_obj = prof.get("skills") or {}
+    all_skills: List[str] = []
+    for v in skills_obj.values():
+        if isinstance(v, list):
+            all_skills.extend(str(x).strip() for x in v if str(x).strip())
+    if all_skills:
+        ledger["derived.all_skills"] = ", ".join(dict.fromkeys(all_skills))
+
+    ledger["derived.live_demo_urls"] = (
+        "https://fundpilot-ten.vercel.app, "
+        "https://stock-market-analyzer-dashboard.vercel.app, "
+        "https://itemized-bill-splitter.vercel.app"
+    )
+    ledger["derived.worked_at_aws"] = "Yes"
+    ledger["derived.worked_at_amazon"] = "Yes"
+
     exp_list = prof.get("experience") or []
     first_exp = exp_list[0] if (exp_list and isinstance(exp_list[0], dict)) else {}
     most_recent_co = str(prof.get("current_company") or first_exp.get("company") or "").strip()
@@ -287,10 +355,30 @@ def solve_semantic_fact_classes(
     """
     if not question:
         return None
-    q = question.strip()
+    try:
+        from app.services.label_and_derivation import (
+            strip_section_headers_and_suffixes,
+            derive_answer_from_records,
+        )
+        q = strip_section_headers_and_suffixes(question)
+    except Exception:
+        q = question.strip()
+        derive_answer_from_records = None  # type: ignore
     q_low = q.lower()
     prof = _load_profile_safe(profile)
     clean_choices = [str(c).strip() for c in (choices or []) if str(c).strip()]
+
+    # --- CLASS 0: Record Derivations (Graduation year/month/date, Degree+Major, School, GPA,
+    #              Employment dates/durations, Years of experience, Cohort) ---
+    if derive_answer_from_records is not None:
+        d_res = derive_answer_from_records(q, choices=clean_choices or None, profile=prof)
+        if d_res is not None and d_res.answer is not None and str(d_res.answer).strip() != "":
+            return VerifiedQAResult(
+                answer=str(d_res.answer),
+                citations=list(d_res.citations),
+                tier="tier1_derivation",
+                reasoning=d_res.derivation,
+            )
 
     # --- CLASS 1: Most Recent / Current Workplace or Employer (any phrasing) ---
     # e.g. "Where have you most recently worked?", "What is your most recent workplace?",

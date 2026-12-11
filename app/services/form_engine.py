@@ -180,7 +180,11 @@ def classify_field_semantics(
 ) -> str:
     """Classify what a form field is asking by meaning + widget + context."""
     opts = options or []
-    lbl = (label or "").strip()
+    try:
+        from app.services.label_and_derivation import strip_section_headers_and_suffixes
+        lbl = strip_section_headers_and_suffixes(label or "")
+    except Exception:
+        lbl = (label or "").strip()
     ctx = (context_text or "").strip()
     combined = f"{lbl} {ctx}".strip()
     low = combined.lower()
@@ -188,6 +192,8 @@ def classify_field_semantics(
     ident_low = f"{name} {dom_id}".lower()
 
     if widget_type == "file":
+        if "autofill from resume" in low or "autofill" in ident_low:
+            return "autofill_resume_skip"
         if "cover" in ident_low or "cover letter" in lbl_low or ("additional" in lbl_low and "cover letter" in low):
             return "cover_letter_upload"
         if "transcript" in ident_low or "transcript" in lbl_low:
@@ -330,8 +336,18 @@ async def extract_form_model(target, ats: str = "auto") -> FormModel:
                 return true;
             };
             const bestSel = (el) => {
-                if (el.id) return '#' + CSS.escape(el.id);
-                if (el.name) return `${el.tagName.toLowerCase()}[name="${el.name.replace(/"/g, '\\"')}"]`;
+                if (el.id) {
+                    const idSel = '#' + CSS.escape(el.id);
+                    try {
+                        if (document.querySelectorAll(idSel).length === 1) return idSel;
+                    } catch (e) {}
+                }
+                if (el.name) {
+                    const nameSel = `${el.tagName.toLowerCase()}[name="${el.name.replace(/"/g, '\\"')}"]`;
+                    try {
+                        if (document.querySelectorAll(nameSel).length === 1) return nameSel;
+                    } catch (e) {}
+                }
                 let feid = el.getAttribute('data-fe-id');
                 if (!feid) {
                     feid = 'fe_' + (fields.length + 1) + '_' + Math.random().toString(36).slice(2, 7);
@@ -340,14 +356,25 @@ async def extract_form_model(target, ats: str = "auto") -> FormModel:
                 return `[data-fe-id="${feid}"]`;
             };
 
-            // 1. Container-based discovery (Ashby entries/fieldsets, Lever .application-question/.application-field, Greenhouse .field)
+            // 1. Container-based discovery (Ashby entries/fieldsets, Lever .application-question/.application-field, Greenhouse .field/.select-shell/.select__container + Remix .text-input-wrapper/.input-wrapper/.file-upload/.checkbox__wrapper)
             const containers = document.querySelectorAll(
-                '.ashby-application-form-field-entry, fieldset, .application-question, .field, .application--field, [class*="consent" i]'
+                '.ashby-application-form-field-entry, fieldset, .application-question, .field, .application--field, .select-shell, .select__container, .text-input-wrapper, .input-wrapper, .file-upload, .checkbox__wrapper, [class*="consent" i]'
             );
 
             containers.forEach((cont, cIdx) => {
                 // Skip outer wrapper if it contains inner field-entries
                 if (cont.querySelector('.ashby-application-form-field-entry') && !cont.classList.contains('ashby-application-form-field-entry')) {
+                    return;
+                }
+                // Skip inner .select__container if already handled by .select-shell or .field
+                if (cont.classList.contains('select__container') && cont.closest('.select-shell, .field')) {
+                    return;
+                }
+                // Skip outer .input-wrapper if it wraps a .select-shell, .text-input-wrapper, or phone+country pair
+                if (cont.classList.contains('input-wrapper') && cont.querySelector('.select-shell, .text-input-wrapper, .phone-input, #country')) {
+                    return;
+                }
+                if (cont.classList.contains('text-input-wrapper') && cont.querySelector('input#country') && cont.querySelector('input#phone')) {
                     return;
                 }
                 const inputs = Array.from(cont.querySelectorAll('input, textarea, select')).filter(i => i.type !== 'hidden' && !seenEls.has(i));
@@ -356,7 +383,7 @@ async def extract_form_model(target, ats: str = "auto") -> FormModel:
                 const lblEl = cont.querySelector('legend, label.ashby-application-form-question-title, .ashby-application-form-question-title, .application-label, label');
                 const labelText = norm(lblEl ? lblEl.innerText : '');
                 const fullText = norm(cont.innerText || '').slice(0, 500);
-                const lblReq = (lblEl && (/\*/.test(lblEl.innerText) || /required/i.test(lblEl.className || ''))) || /\*\s*$/.test(labelText);
+                const lblReq = (lblEl && (/[*✱]/.test(lblEl.innerText) || /required/i.test(lblEl.className || ''))) || /[*✱]\s*$/.test(labelText);
 
                 // A. File input
                 const fileInp = inputs.find(i => i.type === 'file');
@@ -364,7 +391,7 @@ async def extract_form_model(target, ats: str = "auto") -> FormModel:
                     seenEls.add(fileInp);
                     fields.push({
                         field_id: fileInp.id || fileInp.name || `file_${cIdx}`,
-                        selector: bestSel(fileInp) || `input[type="file"]`,
+                        selector: bestSel(fileInp),
                         label: labelText || norm(fileInp.getAttribute('aria-label') || 'File Upload'),
                         context_text: fullText,
                         widget_type: 'file',
@@ -377,16 +404,22 @@ async def extract_form_model(target, ats: str = "auto") -> FormModel:
                     return;
                 }
 
-                // B. Ashby Yes/No button toggle (hidden checkbox paired with Yes / No buttons)
-                const btns = Array.from(cont.querySelectorAll('button')).map(b => norm(b.innerText)).filter(Boolean);
-                const isYesNoToggle = btns.length === 2 &&
+                // B. Ashby Yes/No button toggle (hidden checkbox paired with Yes / No buttons — case-insensitive!)
+                const btnEls = Array.from(cont.querySelectorAll('button')).filter(b => /^(yes|no)$/i.test(norm(b.innerText)));
+                const btns = btnEls.map(b => norm(b.innerText));
+                const isYesNoToggle = btnEls.length === 2 &&
                     btns.some(b => /^yes$/i.test(b)) && btns.some(b => /^no$/i.test(b));
                 if (isYesNoToggle) {
                     inputs.forEach(i => seenEls.add(i));
                     const cb = inputs[0];
+                    const optSels = {};
+                    btnEls.forEach(b => {
+                        const txt = norm(b.innerText);
+                        optSels[txt] = bestSel(b);
+                    });
                     fields.push({
                         field_id: cb.name || cb.id || `toggle_${cIdx}`,
-                        selector: cb.name ? `input[name="${cb.name}"]` : `fieldset:nth-of-type(${cIdx + 1})`,
+                        selector: bestSel(cont),
                         label: labelText || fullText.replace(/\b(yes|no)\b/gi, '').trim(),
                         context_text: fullText,
                         widget_type: 'yes_no_toggle',
@@ -394,13 +427,30 @@ async def extract_form_model(target, ats: str = "auto") -> FormModel:
                         name: cb.name || '',
                         dom_id: cb.id || '',
                         options: btns,
-                        option_selectors: {},
+                        option_selectors: optSels,
                     });
                     return;
                 }
 
-                // C. Radio group
+                // C. Radio group (if container ALSO holds a primary text/tel/email input like Phone + SMS opt-in, emit BOTH separately!)
                 const radios = inputs.filter(i => i.type === 'radio');
+                const primaryTextInps = inputs.filter(i => ['text', 'tel', 'email', 'url', 'number'].includes(i.type) && i.tagName === 'INPUT');
+                if (radios.length > 0 && primaryTextInps.length > 0) {
+                    const pInp = primaryTextInps[0];
+                    seenEls.add(pInp);
+                    fields.push({
+                        field_id: pInp.id || pInp.name || `inp_pair_${cIdx}`,
+                        selector: bestSel(pInp),
+                        label: labelText || norm(pInp.getAttribute('aria-label') || pInp.placeholder || pInp.name),
+                        context_text: labelText || fullText.slice(0, 120),
+                        widget_type: pInp.type === 'number' ? 'number' : 'text',
+                        required: Boolean(pInp.required || pInp.getAttribute('aria-required') === 'true' || lblReq),
+                        name: pInp.name || '',
+                        dom_id: pInp.id || '',
+                        options: [],
+                        option_selectors: {},
+                    });
+                }
                 if (radios.length > 0) {
                     radios.forEach(r => seenEls.add(r));
                     const opts = [];
@@ -418,13 +468,21 @@ async def extract_form_model(target, ats: str = "auto") -> FormModel:
                         }
                     });
                     const r0 = radios[0];
+                    // If paired with a text input (e.g. Phone + SMS consent), use the radio sub-group's own prompt text
+                    let radioLabel = labelText || fullText.slice(0, 160);
+                    if (primaryTextInps.length > 0) {
+                        const radioWrap = r0.closest('fieldset, [role="radiogroup"], div');
+                        const subTxt = norm(radioWrap?.parentElement?.innerText || radioWrap?.innerText || fullText);
+                        const stripped = subTxt.replace(labelText, '').trim();
+                        if (stripped) radioLabel = stripped.slice(0, 220);
+                    }
                     fields.push({
                         field_id: r0.name || r0.id || `radio_${cIdx}`,
                         selector: r0.name ? `input[type="radio"][name="${r0.name}"]` : bestSel(r0),
-                        label: labelText || fullText.slice(0, 160),
+                        label: radioLabel,
                         context_text: fullText,
                         widget_type: 'radio_group',
-                        required: Boolean(radios.some(r => r.required || r.getAttribute('aria-required') === 'true') || lblReq),
+                        required: Boolean(radios.some(r => r.required || r.getAttribute('aria-required') === 'true') || (primaryTextInps.length === 0 && lblReq)),
                         name: r0.name || '',
                         dom_id: r0.id || '',
                         options: opts,
@@ -491,28 +549,40 @@ async def extract_form_model(target, ats: str = "auto") -> FormModel:
                     return;
                 }
 
-                // F. Text / Textarea / Number / Autocomplete / React-Select
+                // F. Text / Textarea / Number / Date / Autocomplete / React-Select (single or multi, incl. [] suffix)
                 const inp = inputs[0];
                 seenEls.add(inp);
                 const cls = (inp.className || '').toString();
-                const isReactSelect = Boolean(cont.querySelector('[class*="select__control"], [class*="select__input"]')) || inp.getAttribute('role') === 'combobox';
-                const isAutocomplete = /autocomplete|location-input/i.test(cls) || inp.id === 'location-input' || inp.name === 'location' || /start typing/i.test(inp.placeholder || '');
+                const isReactSelect = Boolean(cont.querySelector('[class*="select__control"], [class*="select__input"], .select-shell')) || inp.getAttribute('role') === 'combobox';
+                const isMultiReact = isReactSelect && (
+                    Boolean(cont.querySelector('[class*="is-multi"], [aria-multiselectable="true"]')) ||
+                    /\[\]$/.test(inp.name || '') ||
+                    Boolean(cont.querySelector('input[type="hidden"][name$="[]"]'))
+                );
+                const isAutocomplete = !isReactSelect && (/autocomplete|location-input/i.test(cls) || inp.id === 'location-input' || inp.name === 'location' || /start typing/i.test(inp.placeholder || ''));
+                const isDate = inp.type === 'date' || /date/i.test(cls) || /^\s*yyyy[-/]mm[-/]dd\s*$/i.test(inp.placeholder || '') || /\b(?:start\s+date|earliest.*start)\b/i.test(labelText);
                 let wtype = 'text';
                 if (inp.tagName === 'TEXTAREA') wtype = 'textarea';
                 else if (inp.type === 'number') wtype = 'number';
+                else if (isReactSelect) wtype = isMultiReact ? 'react_select_multi' : 'react_select';
                 else if (isAutocomplete) wtype = 'autocomplete';
-                else if (isReactSelect) wtype = 'react_select';
+                else if (isDate) wtype = 'date';
+
+                const rsRoot = isReactSelect ? (cont.closest('.select-shell') || cont.querySelector('.select__container, .select-shell') || cont) : null;
+                const preOpts = isReactSelect
+                    ? Array.from(cont.querySelectorAll('.select__option, [role="option"]')).map(o => norm(o.innerText)).filter(Boolean)
+                    : [];
 
                 fields.push({
                     field_id: inp.id || inp.name || `inp_${cIdx}`,
-                    selector: bestSel(inp) || (isAutocomplete ? 'input.ashby-application-form-input-autocomplete, input#location-input' : ''),
+                    selector: isReactSelect ? bestSel(rsRoot) : bestSel(inp),
                     label: labelText || norm(inp.getAttribute('aria-label') || inp.placeholder || inp.name),
                     context_text: fullText,
                     widget_type: wtype,
                     required: Boolean(inp.required || inp.getAttribute('aria-required') === 'true' || lblReq),
                     name: inp.name || '',
                     dom_id: inp.id || '',
-                    options: [],
+                    options: preOpts,
                     option_selectors: {},
                 });
             });
@@ -659,14 +729,19 @@ def plan_form_answers(
     sc = prof.get("screening_canonical") or {}
     plan = AnswerPlan(ats=form_model.ats, url=form_model.url)
 
-    # Track parent selections during planning (e.g. Source=Other -> fill "If other, please specify")
+    # Track parent selections during planning (e.g. Source=Other -> fill "If other, please specify";
+    # Have you ever been terminated? -> No -> skip optional / "N/A" required follow-up)
     planned_by_id: Dict[str, PlannedAnswer] = {}
+    prev_q: Optional[str] = None
+    prev_ans: Optional[str] = None
 
     for f in form_model.fields:
         sem = f.semantic_class
         pa: Optional[PlannedAnswer] = None
 
-        if sem == "resume_upload":
+        if sem == "autofill_resume_skip":
+            pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "skip", None, "rule:skip_ashby_autofill_dropzone")
+        elif sem == "resume_upload":
             pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "upload", config.resolve_resume_path(), "truth:resume_path")
         elif sem == "cover_letter_upload":
             pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "upload", config.resolve_cover_letter_path(), "truth:cover_letter_path")
@@ -811,20 +886,75 @@ def plan_form_answers(
             else:
                 pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "skip", None, "hard_limit:optional_skip", f.options)
         else:
-            # Unified QA fallback via DeterministicEngine + closed_world_qa + grounded_essay
+            # Check conditional follow-up relative to preceding field BEFORE general QA
+            # (e.g. "Have you ever been terminated?" -> "No" followed by "Please tell company name" -> "N/A" / skip)
             try:
-                ans = DeterministicEngine.solve(f.label, f.options or None, is_required=f.required)
-            except FormHaltException:
-                ans = None
-            except Exception as e:
-                logger.debug(f"Planner QA exception on '{f.label}': {e}")
-                ans = None
+                from app.services.form_guards import is_conditional_followup_question
+                if is_conditional_followup_question(f.label, parent_question=prev_q, parent_answer=prev_ans):
+                    if f.required:
+                        pa = PlannedAnswer(f.field_id, f.label, "conditional_followup", f.widget_type, f.required, "fill", "N/A", "rule:required_conditional_na", f.options)
+                    else:
+                        pa = PlannedAnswer(f.field_id, f.label, "conditional_followup", f.widget_type, f.required, "skip", None, "rule:optional_conditional_skip", f.options)
+                    plan.planned.append(pa)
+                    planned_by_id[f.field_id] = pa
+                    continue
+            except Exception:
+                pass
 
-            if ans is not None and str(ans).strip() != "":
-                act = "select" if f.widget_type in ("radio_group", "native_select", "react_select", "yes_no_toggle") else (
-                    "check" if f.widget_type == "checkbox_single" else "fill"
+            # Unified QA fallback:
+            # 1) Section-stripped canonical classifier + record derivations (graduation, education, employment, etc.)
+            # 2) DeterministicEngine + closed_world_qa + grounded_essay (with optional Additional Info skipped cleanly!)
+            ans: Any = None
+            source_rule = "unified_qa"
+            try:
+                from app.services.label_and_derivation import classify_canonical_question
+                c_res = classify_canonical_question(
+                    f.label,
+                    choices=f.options or None,
+                    profile=prof,
+                    widget_type=f.widget_type,
+                    parent_question=prev_q,
+                    parent_answer=prev_ans,
                 )
-                pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, act, ans, "unified_qa", f.options)
+                if c_res is not None:
+                    if c_res.canonical_class == "relocation_timing" and c_res.answer is None:
+                        # Never guess relocation timing!
+                        ans = None
+                    elif c_res.answer is not None and str(c_res.answer).strip() != "":
+                        ans = c_res.answer
+                        source_rule = f"canonical:{c_res.canonical_class}"
+            except Exception as e:
+                logger.debug(f"Planner canonical classifier exception on '{f.label}': {e}")
+
+            if ans is None:
+                # Check optional "Additional Information" / "Anything else?" before calling DeterministicEngine
+                try:
+                    from app.services.grounded_essay import is_anything_else_question
+                    if is_anything_else_question(f.label) and not f.required:
+                        pa = PlannedAnswer(f.field_id, f.label, "optional_additional_info", f.widget_type, f.required, "skip", None, "rule:leave_optional_additional_info_blank", f.options)
+                        plan.planned.append(pa)
+                        planned_by_id[f.field_id] = pa
+                        continue
+                except Exception:
+                    pass
+                try:
+                    ans = DeterministicEngine.solve(f.label, f.options or None, is_required=f.required)
+                except FormHaltException:
+                    ans = None
+                except Exception as e:
+                    logger.debug(f"Planner QA exception on '{f.label}': {e}")
+                    ans = None
+
+            if ans is not None and (isinstance(ans, (list, bool)) or str(ans).strip() != ""):
+                if f.widget_type == "react_select_multi" or isinstance(ans, list):
+                    act = "multi_select" if f.widget_type == "react_select_multi" else "multi_check"
+                elif f.widget_type in ("radio_group", "native_select", "react_select", "yes_no_toggle"):
+                    act = "select"
+                elif f.widget_type == "checkbox_single":
+                    act = "check"
+                else:
+                    act = "fill"
+                pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, act, ans, source_rule, f.options)
             elif f.required:
                 pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "halt_unknown", None, "unified_qa:unmapped_required", f.options)
             else:
@@ -832,6 +962,9 @@ def plan_form_answers(
 
         plan.planned.append(pa)
         planned_by_id[f.field_id] = pa
+        if pa.action not in ("skip", "halt_unknown") and pa.value is not None:
+            prev_q = f.label
+            prev_ans = ", ".join(str(x) for x in pa.value) if isinstance(pa.value, list) else str(pa.value)
         if pa.action == "halt_unknown":
             plan.blocking_unknowns.append(pa)
 
@@ -904,11 +1037,13 @@ async def commit_lever_location_autocomplete(target, value: str = "Washington, D
 
     val_read = (await loc_inp.input_value() or "").strip()
     hidden_loc = target.locator('#selected-location, input[name="selectedLocation"]').first
+    has_hidden = await hidden_loc.count() > 0
     hidden_val = ""
-    if await hidden_loc.count() > 0:
+    if has_hidden:
         hidden_val = (await hidden_loc.input_value() or "").strip()
 
-    committed = bool(hidden_val) or (clicked and bool(val_read))
+    # Enforce hidden selectedLocation payload when present on Lever DOM
+    committed = bool(hidden_val) if has_hidden else (clicked and bool(val_read))
     return committed, hidden_val or val_read
 
 
@@ -937,9 +1072,10 @@ async def fill_field_with_protocol(target, spec: FieldSpec, pa: PlannedAnswer) -
             return False
         await inp.click(timeout=3000)
         await inp.fill("")
-        query = "Washington, DC" if spec.semantic_class == "location_autocomplete" and "washington" in str(pa.value).lower() else str(pa.value)
+        target_val = str(pa.value or "")
+        query = "Washington, DC" if spec.semantic_class == "location_autocomplete" and "washington" in target_val.lower() else target_val
         await inp.type(query, delay=30)
-        await asyncio.sleep(1.0)
+        await asyncio.sleep(0.8)
         for menu_sel in (
             ".ashby-application-form-input-autocomplete-popup [role='option']",
             "[role='listbox'] [role='option']",
@@ -947,15 +1083,65 @@ async def fill_field_with_protocol(target, spec: FieldSpec, pa: PlannedAnswer) -
             "[class*='autocomplete' i] [role='option']",
             "ul[role='listbox'] li",
         ):
-            opt = target.locator(menu_sel).first
-            if await opt.count() > 0:
-                try:
-                    await opt.click(timeout=3000)
-                    await asyncio.sleep(0.3)
-                    return True
-                except Exception:
-                    pass
+            opts = target.locator(menu_sel)
+            cnt = await opts.count()
+            if cnt > 0:
+                best_i = -1
+                t_low = target_val.lower()
+                for idx in range(min(cnt, 15)):
+                    txt = (await opts.nth(idx).inner_text() or "").strip().lower()
+                    if spec.semantic_class == "location_autocomplete" and "washington" in txt and ("dc" in txt or "district of columbia" in txt):
+                        best_i = idx
+                        break
+                    if txt == t_low or (t_low and t_low in txt):
+                        best_i = idx
+                        break
+                if best_i >= 0:
+                    try:
+                        await opts.nth(best_i).click(timeout=3000)
+                        await asyncio.sleep(0.3)
+                        return True
+                    except Exception:
+                        pass
+        try:
+            await inp.press("Escape")
+        except Exception:
+            pass
         return True
+
+    if spec.widget_type in ("react_select", "react_select_multi") and pa.action in ("select", "multi_select"):
+        root = target.locator(spec.selector).first
+        if await root.count() == 0:
+            return False
+        targets = pa.value if isinstance(pa.value, list) else [pa.value]
+        ok_any = False
+        for tval in targets:
+            t_str = str(tval or "").strip()
+            if not t_str:
+                continue
+            ctrl = root.locator(".select__control, [role='combobox']").first
+            if await ctrl.count() > 0:
+                await ctrl.click(timeout=3000)
+                await asyncio.sleep(0.25)
+            # Search options inside root first, then portaled menu
+            menu_opts = root.locator(".select__option, [role='option']")
+            if await menu_opts.count() == 0:
+                menu_opts = target.locator(".select__menu .select__option, [role='listbox'] [role='option']")
+            cnt = await menu_opts.count()
+            best_i = -1
+            t_low = t_str.lower()
+            for idx in range(min(cnt, 100)):
+                otxt = (await menu_opts.nth(idx).inner_text() or "").strip()
+                if otxt.lower() == t_low:
+                    best_i = idx
+                    break
+                if best_i < 0 and (t_low in otxt.lower() or otxt.lower() in t_low):
+                    best_i = idx
+            if best_i >= 0:
+                await menu_opts.nth(best_i).click(timeout=3000)
+                await asyncio.sleep(0.2)
+                ok_any = True
+        return ok_any
 
     if spec.widget_type == "checkbox_single" and pa.action == "check":
         cb = target.locator(spec.selector).first
@@ -1012,15 +1198,30 @@ async def fill_field_with_protocol(target, spec: FieldSpec, pa: PlannedAnswer) -
         return await rad.is_checked()
 
     if spec.widget_type == "yes_no_toggle" and pa.action == "select":
-        # Ashby Yes/No toggle buttons sit beside the named checkbox inside the field entry
-        container = target.locator(spec.selector).first.locator("xpath=ancestor::div[contains(@class,'field-entry') or contains(@class,'_fieldEntry')][1]")
-        if await container.count() == 0:
-            container = target.locator(spec.selector).first.locator("..")
-        btn = container.locator("button").filter(has_text=re.compile(rf"^\s*{re.escape(str(pa.value))}\s*$", re.IGNORECASE)).first
-        if await btn.count() > 0:
-            await btn.click(timeout=3000)
-            await asyncio.sleep(0.2)
-            return True
+        # Match button case-insensitively (e.g. Snowflake 'YES'/'NO', Ashby 'Yes'/'No')
+        target_str = str(pa.value or "").strip().lower()
+        btn_sel = None
+        for k, s in (spec.option_selectors or {}).items():
+            if k.strip().lower() == target_str:
+                btn_sel = s
+                break
+        if btn_sel:
+            btn = target.locator(btn_sel).first
+            if await btn.count() > 0:
+                await btn.click(timeout=3000)
+                await asyncio.sleep(0.2)
+                return True
+        container = target.locator(spec.selector).first
+        if await container.count() > 0:
+            btn = container.locator("button").filter(has_text=re.compile(rf"^\s*{re.escape(str(pa.value))}\s*$", re.IGNORECASE)).first
+            if await btn.count() == 0:
+                parent_c = container.locator("xpath=ancestor::*[contains(@class,'field-entry') or contains(@class,'_fieldEntry') or self::fieldset][1]")
+                if await parent_c.count() > 0:
+                    btn = parent_c.locator("button").filter(has_text=re.compile(rf"^\s*{re.escape(str(pa.value))}\s*$", re.IGNORECASE)).first
+            if await btn.count() > 0:
+                await btn.click(timeout=3000)
+                await asyncio.sleep(0.2)
+                return True
         return False
 
     if spec.widget_type == "native_select" and pa.action == "select":
@@ -1028,6 +1229,24 @@ async def fill_field_with_protocol(target, spec: FieldSpec, pa: PlannedAnswer) -
         if await sel_el.count() == 0:
             return False
         await sel_el.select_option(label=str(pa.value), timeout=3000)
+        return True
+
+    if spec.widget_type == "date" and pa.action == "fill":
+        inp = target.locator(spec.selector).first
+        if await inp.count() == 0:
+            return False
+        await inp.click(timeout=3000)
+        await inp.fill("")
+        await inp.fill(str(pa.value))
+        # Always dismiss any open calendar popover so it never obscures adjacent fields
+        try:
+            await inp.press("Escape")
+        except Exception:
+            pass
+        try:
+            await inp.evaluate("el => el.blur()")
+        except Exception:
+            pass
         return True
 
     if spec.widget_type in ("text", "textarea", "number") and pa.action == "fill":
@@ -1052,15 +1271,77 @@ async def readback_field_value(target, spec: FieldSpec) -> Any:
         inp = target.locator(spec.selector).first
         if await inp.count() == 0:
             return None
-        return await inp.evaluate("el => el.files && el.files[0] ? {name: el.files[0].name, size: el.files[0].size} : null")
+        return await inp.evaluate(
+            """el => {
+                const fileObj = (el.files && el.files[0]) ? {name: el.files[0].name, size: el.files[0].size} : null;
+                const cont = el.closest('.ashby-application-form-field-entry, .field, .application-question, fieldset, [class*="upload" i], [class*="dropzone" i]') || el.parentElement;
+                let chipText = '';
+                let hasReplaceOrRemove = false;
+                if (cont) {
+                    const chipNodes = cont.querySelectorAll('[class*="file" i], [class*="chip" i], [class*="badge" i], [class*="upload" i], [class*="resume" i], .filename, [data-file-name], span, p, div');
+                    for (const n of chipNodes) {
+                        const t = (n.innerText || '').trim();
+                        if (/\\.(pdf|docx?|txt)\\b/i.test(t) && t.length <= 160) {
+                            chipText = t;
+                            break;
+                        }
+                    }
+                    const btns = Array.from(cont.querySelectorAll('button, [role="button"]'));
+                    hasReplaceOrRemove = btns.some(b => /\\b(replace|remove|delete|clear)\\b/i.test((b.innerText || b.getAttribute('aria-label') || '').trim()));
+                }
+                if (fileObj) {
+                    return {
+                        name: fileObj.name,
+                        size: fileObj.size,
+                        chip_verified: Boolean(chipText),
+                        chip_text: chipText,
+                        files_length: el.files ? el.files.length : 0,
+                    };
+                }
+                if (chipText) {
+                    const m = chipText.match(/[\\w\\-. ]+\\.(?:pdf|docx?|txt)/i);
+                    return {
+                        name: m ? m[0].trim() : chipText,
+                        size: 1,
+                        chip_verified: true,
+                        chip_text: chipText,
+                        has_replace_or_remove: hasReplaceOrRemove,
+                        files_length: el.files ? el.files.length : 0,
+                    };
+                }
+                return null;
+            }"""
+        )
 
     if spec.widget_type == "autocomplete" and spec.ats == "lever" and spec.semantic_class == "location_autocomplete":
         inp = target.locator('#location-input, input[name="location"]').first
         hid = target.locator('#selected-location, input[name="selectedLocation"]').first
         vis_val = (await inp.input_value() or "").strip() if await inp.count() > 0 else ""
-        hid_val = (await hid.input_value() or "").strip() if await hid.count() > 0 else ""
+        has_hid = await hid.count() > 0
+        hid_val = (await hid.input_value() or "").strip() if has_hid else ""
         dd_open = await target.locator(".dropdown-results:visible, .location-dropdown:visible").count() > 0
-        return {"visible": vis_val, "selectedLocation": hid_val, "dropdown_open": dd_open}
+        return {"visible": vis_val, "selectedLocation": hid_val, "has_hidden_location": has_hid, "dropdown_open": dd_open}
+
+    if spec.widget_type in ("react_select", "react_select_multi"):
+        root = target.locator(spec.selector).first
+        if await root.count() == 0:
+            return [] if spec.widget_type == "react_select_multi" else None
+        res = await root.evaluate(
+            """el => {
+                const multi = Array.from(el.querySelectorAll('.select__multi-value__label, [class*="multiValueLabel"], [class*="multi-value__label"]'))
+                    .map(x => (x.innerText || '').replace(/×/g, '').trim()).filter(Boolean);
+                if (multi.length > 0) return {multi};
+                const single = el.querySelector('.select__single-value, [class*="singleValue"], [class*="single-value"]');
+                const singleTxt = single ? (single.innerText || '').trim() : '';
+                if (singleTxt) return {single: singleTxt};
+                // Ashby comboboxes store the selected label in the visible <input role="combobox"> value
+                const inp = el.matches('input') ? el : el.querySelector('input:not([type="hidden"])');
+                return {single: inp ? (inp.value || '').trim() : ''};
+            }"""
+        )
+        if spec.widget_type == "react_select_multi":
+            return res.get("multi") or ([res["single"]] if res.get("single") else [])
+        return (res.get("single") or (", ".join(res.get("multi") or []))) or None
 
     if spec.widget_type == "checkbox_single":
         cb = target.locator(spec.selector).first
@@ -1082,27 +1363,45 @@ async def readback_field_value(target, spec: FieldSpec) -> Any:
         return None
 
     if spec.widget_type == "yes_no_toggle":
-        cb = target.locator(spec.selector).first
-        if await cb.count() == 0:
-            return None
-        container = cb.locator("xpath=ancestor::div[contains(@class,'field-entry') or contains(@class,'_fieldEntry')][1]")
+        # Check recorded option button selectors first (immune to container/ancestor differences & case)
+        for lbl, sel in (spec.option_selectors or {}).items():
+            b = target.locator(sel).first
+            if await b.count() > 0:
+                is_active = await b.evaluate(
+                    """el => {
+                        const cls = (el.className || '').toLowerCase();
+                        return el.getAttribute('aria-pressed') === 'true' ||
+                               el.getAttribute('aria-checked') === 'true' ||
+                               el.getAttribute('data-selected') === 'true' ||
+                               cls.includes('active') || cls.includes('selected');
+                    }"""
+                )
+                if is_active:
+                    return lbl
+        container = target.locator(spec.selector).first
         if await container.count() == 0:
-            container = cb.locator("..")
+            return None
         active_txt = await container.evaluate(
             """el => {
-                const btns = Array.from(el.querySelectorAll('button'));
+                const root = el.querySelectorAll('button').length >= 2
+                    ? el
+                    : (el.closest('.ashby-application-form-field-entry, [class*="fieldEntry"], fieldset') || el.parentElement || el);
+                const btns = Array.from(root.querySelectorAll('button'));
                 for (const b of btns) {
                     const cls = (b.className || '').toLowerCase();
-                    if (b.getAttribute('aria-pressed') === 'true' || cls.includes('active') || cls.includes('selected')) {
+                    if (b.getAttribute('aria-pressed') === 'true' ||
+                        b.getAttribute('aria-checked') === 'true' ||
+                        b.getAttribute('data-selected') === 'true' ||
+                        cls.includes('active') || cls.includes('selected')) {
                         return (b.innerText || '').trim();
                     }
                 }
+                const cb = root.querySelector('input[type="checkbox"]');
+                if (cb && cb.checked) return 'Yes';
                 return '';
             }"""
         )
-        if active_txt:
-            return active_txt
-        return "Yes" if await cb.is_checked() else None
+        return active_txt or None
 
     if spec.widget_type == "native_select":
         el = target.locator(spec.selector).first
@@ -1110,7 +1409,7 @@ async def readback_field_value(target, spec: FieldSpec) -> Any:
             return None
         return await el.evaluate("el => el.options[el.selectedIndex]?.textContent?.trim() || ''")
 
-    if spec.widget_type in ("text", "textarea", "number", "autocomplete"):
+    if spec.widget_type in ("text", "textarea", "number", "date", "autocomplete"):
         el = target.locator(spec.selector).first
         return (await el.input_value() or "").strip() if await el.count() > 0 else ""
 
@@ -1127,11 +1426,22 @@ def diagnose_semantic_mismatch(spec: FieldSpec, pa: PlannedAnswer, readback: Any
 
     if pa.action == "upload":
         expected_name = os.path.basename(str(pa.value))
-        if not isinstance(readback, dict) or readback.get("name") != expected_name or not (readback.get("size", 0) > 0):
-            return f"Upload mismatch: expected {expected_name} (size>0), got {readback}"
+        if not isinstance(readback, dict):
+            return f"Upload mismatch: expected {expected_name} (files[0] or DOM chip), got {readback}"
+        got_name = str(readback.get("name") or "")
+        chip_ok = bool(readback.get("chip_verified")) and (
+            expected_name.lower() in got_name.lower()
+            or expected_name.lower() in str(readback.get("chip_text") or "").lower()
+            or ".pdf" in got_name.lower()
+        )
+        file_ok = got_name == expected_name and (readback.get("size", 0) > 0)
+        if not (file_ok or chip_ok):
+            return f"Upload mismatch: expected {expected_name} (size>0 or rendered chip), got {readback}"
         return None
 
     if spec.semantic_class == "location_autocomplete" and spec.ats == "lever" and isinstance(readback, dict):
+        if readback.get("has_hidden_location") and not readback.get("selectedLocation"):
+            return "Lever location autocomplete uncommitted (hidden selectedLocation payload is empty)"
         if not readback.get("selectedLocation") and not readback.get("visible"):
             return "Lever location autocomplete uncommitted (selectedLocation empty)"
         if readback.get("dropdown_open"):
@@ -1159,11 +1469,11 @@ def diagnose_semantic_mismatch(spec: FieldSpec, pa: PlannedAnswer, readback: Any
             return f"Required checkbox '{spec.label}' is unchecked"
         return None
 
-    if pa.action == "multi_check":
+    if pa.action in ("multi_check", "multi_select"):
         expected_set = {str(x).strip().lower() for x in (pa.value or [])}
         actual_set = {str(x).strip().lower() for x in (readback or [])}
         if not expected_set.issubset(actual_set):
-            return f"Checkbox group mismatch: expected={sorted(expected_set)}, got={sorted(actual_set)}"
+            return f"Multi-select mismatch: expected={sorted(expected_set)}, got={sorted(actual_set)}"
         return None
 
     if pa.action == "select":
@@ -1180,6 +1490,18 @@ def diagnose_semantic_mismatch(spec: FieldSpec, pa: PlannedAnswer, readback: Any
             return f"Text field '{spec.label}' is empty (expected '{exp_str[:40]}')"
         if spec.semantic_class == "location_autocomplete":
             if "washington" in exp_str.lower() and ("washington" in rb_str.lower() and ("dc" in rb_str.lower() or "d.c." in rb_str.lower() or "district of columbia" in rb_str.lower())):
+                return None
+        # Date format normalization (YYYY-MM-DD vs MM/DD/YYYY, tolerating browser UTC ±1 day datepicker display)
+        if spec.widget_type == "date" or re.match(r"^\d{4}-\d{2}-\d{2}$", exp_str):
+            def _parse_d(s: str):
+                for fmt in ("%Y-%m-%d", "%m/%d/%Y", "%m-%d-%Y", "%Y/%m/%d"):
+                    try:
+                        return datetime.strptime(s.strip(), fmt).date()
+                    except ValueError:
+                        continue
+                return None
+            d_exp, d_rb = _parse_d(exp_str), _parse_d(rb_str)
+            if d_exp and d_rb and abs((d_exp - d_rb).days) <= 1:
                 return None
         if exp_str.lower() not in rb_str.lower() and rb_str.lower() not in exp_str.lower():
             return f"Text mismatch: intended='{exp_str[:40]}', got='{rb_str[:40]}'"
@@ -1250,6 +1572,48 @@ async def readback_and_repair(
 # 7. Structured Halt Record Writer (Learn From Every Halt)
 # ============================================================================
 
+def infer_root_cause_class(
+    halt_code: str,
+    blocking_unknowns: Optional[List[Any]] = None,
+    mismatches: Optional[List[Any]] = None,
+    diagnostics: Optional[Dict[str, Any]] = None,
+) -> Tuple[str, bool]:
+    """Infer a standardized root_cause_class + bot_bug flag for any halt record."""
+    if diagnostics and diagnostics.get("root_cause_class"):
+        return str(diagnostics["root_cause_class"]), bool(diagnostics.get("bot_bug", False))
+    code = (halt_code or "").upper()
+    if code == "UPLOAD_UNVERIFIED":
+        return "upload_verification_failure", True
+    if code == "CHALLENGE_BLOCKED":
+        return "security_challenge_captcha", False
+    if code == "JD_INELIGIBLE":
+        return "jd_ineligible_precheck", False
+    if code == "ESSAY_HALT":
+        return "essay_ungrounded_question", False
+    if code == "PRESUBMIT_REVIEW_FAILED":
+        return "presubmit_review_mismatch", True
+    if code == "PLAN_BLOCKED_REQUIRED_UNKNOWN" and blocking_unknowns:
+        first = blocking_unknowns[0]
+        src = first.source_rule if hasattr(first, "source_rule") else (first.get("source_rule", "") if isinstance(first, dict) else "")
+        lbl = first.label if hasattr(first, "label") else (first.get("label", "") if isinstance(first, dict) else "")
+        opts = first.options if hasattr(first, "options") else (first.get("options") if isinstance(first, dict) else None)
+        try:
+            from app.services.label_and_derivation import diagnose_unmapped_question
+            diag = diagnose_unmapped_question(lbl, choices=opts)
+            if diag.get("bot_bug"):
+                return str(diag["root_cause_class"]), True
+        except Exception:
+            pass
+        if "hard_limit" in src:
+            return "hard_limit_candidate_decision", False
+        return "unmapped_required_question", False
+    if code == "READBACK_REPAIR_EXHAUSTED" and mismatches:
+        first = mismatches[0]
+        sem = first.semantic_class if hasattr(first, "semantic_class") else (first.get("semantic_class", "") if isinstance(first, dict) else "")
+        return f"widget_readback_mismatch:{sem or 'unknown'}", True
+    return code.lower() or "unknown_halt", False
+
+
 def record_structured_halt(
     company: str,
     title: str,
@@ -1262,8 +1626,19 @@ def record_structured_halt(
     mismatches: Optional[List[ReadbackMismatch]] = None,
     screenshot_path: Optional[str] = None,
     output_path: Optional[str] = None,
+    root_cause_class: str = "",
+    diagnostics: Optional[Dict[str, Any]] = None,
+    dom_evidence: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
-    """Write a complete structured failure record to `data/halt_records.jsonl`."""
+    """Write a complete structured failure record (always naming `root_cause_class`) to `data/halt_records.jsonl`."""
+    inferred_rc, inferred_bug = infer_root_cause_class(
+        halt_code,
+        blocking_unknowns=plan.blocking_unknowns if plan else None,
+        mismatches=mismatches,
+        diagnostics=diagnostics,
+    )
+    rc = root_cause_class or inferred_rc
+    bot_bug = bool((diagnostics or {}).get("bot_bug", inferred_bug))
     rec = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "company": company,
@@ -1271,7 +1646,11 @@ def record_structured_halt(
         "url": url,
         "ats": ats,
         "halt_code": halt_code,
+        "root_cause_class": rc,
+        "bot_bug": bot_bug,
         "screenshot_path": screenshot_path,
+        "diagnostics": diagnostics or {},
+        "dom_evidence": dom_evidence or {},
         "form_model": [asdict(f) for f in form_model.fields] if form_model else [],
         "plan": [asdict(p) for p in plan.planned] if plan else [],
         "blocking_unknowns": [asdict(b) for b in plan.blocking_unknowns] if plan else [],
@@ -1283,6 +1662,44 @@ def record_structured_halt(
     with open(path, "a", encoding="utf-8") as f:
         f.write(json.dumps(rec, ensure_ascii=False) + "\n")
     return rec
+
+
+def record_production_halt(
+    company: str,
+    title: str,
+    url: str,
+    ats: str,
+    halt_code: str,
+    message: str,
+    question: str = "",
+    choices: Optional[List[str]] = None,
+    screenshot_path: Optional[str] = None,
+    root_cause_class: str = "",
+    dom_evidence: Optional[Dict[str, Any]] = None,
+    output_path: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Persist structured halt records from production `form_filler.py`/`resume_bot.py` halts."""
+    diag: Dict[str, Any] = {"message": message}
+    if question and halt_code in ("UNMAPPED_SCREENING_QUESTION", "MISSING_REQUIRED_FIELDS", "PLAN_BLOCKED_REQUIRED_UNKNOWN"):
+        try:
+            from app.services.label_and_derivation import diagnose_unmapped_question
+            diag.update(diagnose_unmapped_question(question, choices=choices))
+        except Exception:
+            pass
+    return record_structured_halt(
+        company=company,
+        title=title,
+        url=url,
+        ats=ats,
+        halt_code=halt_code,
+        form_model=None,
+        plan=None,
+        screenshot_path=screenshot_path,
+        output_path=output_path,
+        root_cause_class=root_cause_class or diag.get("root_cause_class", ""),
+        diagnostics=diag,
+        dom_evidence=dom_evidence,
+    )
 
 
 async def run_plan_fill_readback_repair(

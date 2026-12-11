@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Lever Full Widget Fixture (Location, Org, Source+Specify, Custom Cards, hCaptcha)</title></head>
+<body>
+<form id="lever_form">
+  <div class="application-question">
+    <label class="application-label">Resume/CV ✱</label>
+    <input type="file" id="resume-upload-input" name="resume" required />
+    <span class="filename" id="lever_file_chip"></span>
+  </div>
+  <div class="application-question">
+    <label class="application-label">Full name ✱</label>
+    <input type="text" name="name" required />
+  </div>
+  <div class="application-question">
+    <label class="application-label">Email ✱</label>
+    <input type="email" name="email" required />
+  </div>
+  <div class="application-question">
+    <label class="application-label">Current location ✱</label>
+    <input type="text" id="location-input" name="location" class="location-input" required />
+    <input type="hidden" id="selected-location" name="selectedLocation" value="" />
+    <div class="dropdown-results" style="display:none;">
+      <div class="loc-opt" data-val="Washington, DC, USA">Washington, DC, USA</div>
+      <div class="loc-opt" data-val="Washington, D.C., USA">Washington, D.C., USA</div>
+    </div>
+  </div>
+  <div class="application-question">
+    <label class="application-label">Current company</label>
+    <!-- Pre-poisoned with location string to test org protection & repair! -->
+    <input type="text" name="org" value="Washington, District of Columbia, United States" />
+  </div>
+
+  <!-- Source + "If other, please specify" conditional pair -->
+  <div class="application-question">
+    <div class="application-label">How did you hear about us? ✱</div>
+    <select name="source_select" required>
+      <option value="">Select...</option>
+      <option value="LinkedIn">LinkedIn</option>
+      <option value="Referral">Referral</option>
+      <option value="Other">Other</option>
+    </select>
+  </div>
+  <div class="application-question">
+    <div class="application-label">If other, please specify:</div>
+    <input type="text" name="source_specify" />
+  </div>
+
+  <!-- Custom question card: number field -->
+  <div class="application-question">
+    <div class="application-label">Expected annual salary ✱</div>
+    <input type="number" name="cards[0][field0]" required />
+  </div>
+
+  <!-- Custom question card: work authorization radios -->
+  <div class="application-question">
+    <div class="application-label">Are you legally authorized to work in the United States? ✱</div>
+    <label for="auth_y"><input type="radio" id="auth_y" name="cards[1][field0]" value="Yes" required />Yes</label>
+    <label for="auth_n"><input type="radio" id="auth_n" name="cards[1][field0]" value="No" />No</label>
+  </div>
+
+  <!-- Privacy consent checkbox vs marketing newsletter checkbox (must check privacy, NEVER check marketing!) -->
+  <div class="application-consent">
+    <label for="lever_privacy"><input type="checkbox" id="lever_privacy" name="consent_privacy" />I agree to the Candidate Privacy Policy</label>
+  </div>
+  <div class="application-consent">
+    <label for="lever_marketing"><input type="checkbox" id="lever_marketing" name="consent_marketing" />Opt in to marketing emails and newsletters</label>
+  </div>
+</form>
+<script>
+  const inp = document.getElementById('location-input');
+  const dd = document.querySelector('.dropdown-results');
+  const hid = document.getElementById('selected-location');
+  inp.addEventListener('input', () => { dd.style.display = 'block'; });
+  document.querySelectorAll('.loc-opt').forEach(opt => {
+    opt.addEventListener('click', () => {
+      inp.value = opt.dataset.val;
+      hid.value = opt.dataset.val;
+      dd.style.display = 'none';
+    });
+  });
+  document.getElementById('resume-upload-input').addEventListener('change', (e) => {
+    if (e.target.files && e.target.files[0]) {
+      document.getElementById('lever_file_chip').innerText = e.target.files[0].name;
+    }
+  });
+</script>
+</body>
+</html>

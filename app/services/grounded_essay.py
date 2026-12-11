@@ -277,7 +277,7 @@ CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
         "text": "I built FundPilot, a local-first personal finance PWA in Next.js, TypeScript, and IndexedDB with "
                 "client-side WebCrypto AES-GCM encryption, PIN key derivation, recovery phrase backup, file-based "
                 "cross-device sync, on-device receipt scanning with Tesseract.js, integer-based multi-currency math, "
-                "and interactive net-worth dashboards in Recharts and Three.js.",
+                "and interactive net-worth dashboards in Recharts and Three.js (live demo: fundpilot-ten.vercel.app).",
     },
     "PROJ_COVID_ML": {
         "source": "resume/github",
@@ -387,9 +387,11 @@ CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
         ],
         "text": "My technical stack spans Python, SQL, JavaScript, TypeScript, Java, R, and C++; databases including "
                 "PostgreSQL, MongoDB, Redshift, Snowflake, SQLite, and DynamoDB; AWS (S3, EC2, Lambda, Step Functions, "
-                "Batch, API Gateway, CloudWatch, IAM, ECS, EBS); frameworks including React.js, Node.js, Express.js, "
-                "Flask, FastAPI, RESTful APIs, Pandas, NumPy, SciPy, scikit-learn, XGBoost, and Playwright; and tools "
-                "including Docker, Kubernetes, Pytest, Git, Jira, and CI/CD Pipelines.",
+                "Batch, API Gateway, CloudWatch, IAM, ECS, EBS, CloudFormation, SNS, SQS); frameworks including React.js, "
+                "Next.js, Node.js, Express.js, Flask, FastAPI, Gunicorn, RESTful APIs, Pandas, NumPy, SciPy, scikit-learn, "
+                "XGBoost, spaCy, NLTK, Hugging Face, Playwright, IndexedDB, WebCrypto, Tesseract.js, Recharts, Three.js, "
+                "D3.js, and Tailwind CSS; and tools including Docker, Kubernetes, Pytest, Git, Jira, Jupyter, Power BI "
+                "(DAX, Power Query), Tableau, Excel, Telegram, SEC EDGAR, and CI/CD Pipelines.",
     },
     "EDU": {
         "source": "resume/profile.json",
@@ -403,6 +405,54 @@ CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
         "tags": ["education", "master", "degree", "gmu", "george mason", "information systems", "gpa"],
         "text": "I hold a Master of Science in Information Systems from George Mason University (GPA 3.71/4.0, Jan 2023 - May 2024) "
                 "and a Bachelor of Engineering in Information Technology from the University of Mumbai (GPA 3.3/4.0, Aug 2018 - Aug 2022).",
+    },
+    "PROJ_BANKING_AUTOMATION": {
+        "source": "github/portfolio",
+        "kinds": ["project", "ai", "python", "automation", "fintech", "challenge"],
+        "anchors": ["computer-use banking automation", "core banking", "playwright", "artifact.json", "human-in-the-loop", "deterministic replay"],
+        "achievements": [
+            "computer-use banking automation", "legacy core banking", "artifact.json",
+            "deterministic playwright replay", "under 2 seconds", "human-in-the-loop pause/resume",
+        ],
+        "metrics": ["2 seconds"],
+        "tags": [
+            "python", "playwright", "llm", "agents", "agentic", "automation", "banking", "fintech", "finance",
+            "deterministic", "human-in-the-loop", "workflow", "project", "proudest", "challenging", "browser",
+        ],
+        "text": "I built a Computer-Use Banking Automation system for legacy core banking UIs lacking modern APIs, "
+                "using an LLM scout to compile typed artifact.json blueprints and a deterministic Playwright replay "
+                "engine executing parameterized banking flows in under 2 seconds with human-in-the-loop handoff for "
+                "unexpected security popups.",
+    },
+    "PROJ_AIRLINE_ANDROID": {
+        "source": "github/portfolio",
+        "kinds": ["project", "java", "android", "sql", "mobile"],
+        "anchors": ["airline management system", "android", "java", "android studio", "xml", "sql"],
+        "achievements": [
+            "airline management system", "android application", "relational schema design", "sql query optimization",
+        ],
+        "metrics": [],
+        "tags": [
+            "java", "android", "android studio", "xml", "sql", "mobile", "database", "schema", "project",
+        ],
+        "text": "I co-built an Airline Management System Android application in Java, Android Studio, XML, and SQL, "
+                "focusing on backend relational schema design and SQL query optimization for passenger and operations workflows.",
+    },
+    "EXP_SMS_GROUP": {
+        "source": "portfolio",
+        "kinds": ["experience", "python", "sql", "backend", "erp"],
+        "anchors": ["sms group", "odoo", "erp", "python", "database indexes", "relational schemas"],
+        "achievements": [
+            "sms group", "odoo framework", "eliminating 15% of manual operational workflows",
+            "decreasing critical query runtimes by 20%", "tuned database indexes",
+        ],
+        "metrics": ["15%", "20%"],
+        "tags": [
+            "python", "odoo", "erp", "sql", "database", "indexing", "schema", "backend", "optimization", "software",
+        ],
+        "text": "As a Software Developer at SMS Group (Mumbai, India, Feb 2022 - May 2022), I programmed custom ERP "
+                "business logic in Python's Odoo framework eliminating 15% of manual operational workflows, and tuned "
+                "database indexes and relational schemas to decrease critical query runtimes by 20%.",
     },
 }
 
@@ -458,11 +508,12 @@ UNOWNED_ENTITIES = [
 # Boilerplate HR / salary / EEO / legal text that must NEVER be copied as company motivation or about text.
 COMPANY_BOILERPLATE_RE = re.compile(
     r"\b(401k|401\(k\)|dental|vision|parental\s+leave|equal\s+opportunity|corporate\s+team\s+to\s+own|"
-    r"compensation\s+range|base\s+salary|salary\s+ranges?|pay\s+range|pay\s+transparency|"
+    r"compensation\s+range|base\s+salary|salary\s+ranges?|pay\s+range|pay\s+transparency|pay\s+equity|"
+    r"competitive\s+and\s+rewarding\s+compensation|market\s+conditions|benefits\s+package|sick\s+days|"
     r"unlimited\s+pto|affirmative\s+action|protected\s+veteran|sexual\s+orientation|national\s+origin|"
     r"gender\s+identity|reasonable\s+accommodation|background\s+check|e-verify|drug-free\s+workplace|"
     r"privacy\s+policy|cookie\s+policy|terms\s+of\s+service|does\s+not\s+discriminate|"
-    r"actual\s+compensation\s+may\s+vary|determined\s+by\s+role,\s*level)\b",
+    r"actual\s+compensation\s+may\s+vary|determined\s+by\s+role,\s*level|offers\s+stock\s+options)\b",
     re.IGNORECASE,
 )
 
@@ -839,10 +890,12 @@ _OPEN_TEXT_PATTERNS = [
     r"\bmotivation\s+for\s+applying\b",
     # Experience / skills / background / what have you built
     r"\b(?:describe|tell\s+us\s+about|explain|share|elaborate\s+on|summarize|walk\s+us\s+through|what\s+is)\s+your\s+"
-    r"(?:experience|background|expertise|proficiency|work|familiarity|knowledge|qualifications|skills)\b",
+    r"(?:[\w\s,/\-\.\(\)]{0,55})?(?:experience|background|expertise|proficiency|work|familiarity|knowledge|qualifications|skills)\b",
     r"\bexperience\s+(?:in|with|building|developing|designing|working\s+with|using)\b",
     r"\bhow\s+have\s+you\s+(?:used|applied|built|worked\s+with|implemented|leveraged)\b",
     r"\bwhat\s+(?:have\s+you\s+built|did\s+you\s+build)\b",
+    r"\b(?:most\s+impressive|impressive|coolest|favorite|best)\s+(?:thing|project|system|product|software|tool)\s+(?:you(?:'ve|\s+have)?\s+built|you\s+built|you(?:'ve|\s+have)?\s+worked\s+on)\b",
+    r"\btell\s+us\s+about\s+something\s+you(?:'ve|\s+have)?\s+built\b",
     r"\bgive\s+an\s+example\s+(?:of|from)\s+(?:your\s+)?(?:professional\s+|work\s+|engineering\s+)?experience\b",
     # Projects / accomplishments / bugs / challenges / incidents
     r"\b(?:describe|tell\s+us\s+about|explain|share|walk\s+us\s+through|give\s+an\s+example\s+of)\s+"
@@ -1289,7 +1342,14 @@ def rank_candidate_facts_for_question(
     jd_corpus = _norm_text(((sources or {}).get("jd_text") or "") + "\n" + ((sources or {}).get("about_text") or ""))
 
     is_bug_q = bool(re.search(r"\b(bug|debug|debugged|debugging|incident|race\s+condition|failure|outage|troubleshoot|fix|fixed)\b", q_norm))
-    is_proj_q = bool(re.search(r"\b(project|proudest|proud|accomplishment|achievement|system\s+you\s+built|application\s+you\s+built|challenging\s+project)\b", q_norm))
+    is_proj_q = bool(
+        re.search(
+            r"\b(project|proudest|proud|accomplishment|achievement|system\s+you\s+built|"
+            r"application\s+you\s+built|challenging\s+project|most\s+impressive\s+thing|"
+            r"impressive\s+thing\s+you|something\s+you(?:'ve|\s+have)?\s+built|what\s+(?:have\s+you|did\s+you)\s+built?)\b",
+            q_norm,
+        )
+    )
     is_fit_q = bool(re.search(r"\b(good\s+fit|strong\s+candidate|hire\s+you|about\s+yourself|qualifications|background)\b", q_norm))
 
     # Extract explicit topic tokens from the question
@@ -1299,7 +1359,8 @@ def rank_candidate_facts_for_question(
         "project", "proud", "proudest", "challenging", "difficult", "complex", "technical", "accomplishment",
         "achievement", "bug", "fixed", "debugged", "solved", "resolved", "time", "situation", "role",
         "position", "company", "good", "strong", "fit", "candidate", "interested", "joining", "why",
-        "sentences", "sentence", "briefly", "please", "area", "skill", "tool",
+        "sentences", "sentence", "briefly", "please", "area", "skill", "tool", "most", "impressive",
+        "thing", "built", "build", "does", "hard", "about", "what", "whats", "youve",
     }
     q_topics = [w for w in re.findall(r"[a-z0-9+#.]{2,}", q_norm) if w not in q_ignore]
 
@@ -1312,12 +1373,13 @@ def rank_candidate_facts_for_question(
             if jd_corpus and _term_present(_norm_text(t), jd_corpus)
         ]
 
-        score = len(set(matched_q_topics)) * 6 + len(set(matched_jd_tags))
+        jd_weight = 3 if (is_proj_q and fid.startswith("PROJ_")) else 1
+        score = len(set(matched_q_topics)) * 6 + len(set(matched_jd_tags)) * jd_weight
         kinds = set(f.get("kinds", []))
         if is_bug_q and "bug" in kinds:
             score += 8
         if is_proj_q and "project" in kinds:
-            score += 8
+            score += 10 if fid.startswith("PROJ_") else 6
         if is_fit_q and "experience" in kinds:
             score += 4
 
@@ -1772,12 +1834,112 @@ def _llm_call(system: str, user: str) -> Optional[Dict[str, Any]]:
     return None
 
 
+_REWRITE_REPAIR_SYSTEM = (
+    "You are repairing a rejected open-text job application answer for Siddhesh Sawant.\n"
+    "The previous draft FAILED verification with specific errors.\n"
+    "HARD RULES:\n"
+    "1. Replace or remove ONLY the untraceable/unverified claims, banned phrases, or wrong sentence counts listed in JUDGE ERRORS.\n"
+    "2. Every remaining or replacement claim MUST trace strictly to the provided CANDIDATE FACTS (and COMPANY SOURCES if provided).\n"
+    "3. Output 2 to 3 clean first-person sentences (or 1-2 if explicitly requested by QUESTION). No brackets, no generic praise.\n"
+    "4. Output ONLY JSON: {\"sentences\": [{\"sentence\": str, \"candidate_fact_ids\": [str], \"company_quotes\": [str]}]}"
+)
+
+
+def rewrite_repair_grounded_essay(
+    draft_answer: str,
+    draft_claims: Optional[List[Dict[str, Any]]],
+    judge_errors: List[str],
+    sources: Dict[str, Any],
+    ranked_facts: List[Tuple[str, int, List[str]]],
+    question: str = "",
+    llm_fn=None,
+) -> Optional[Dict[str, Any]]:
+    """
+    Bounded ONE-SHOT rewrite-repair triggered after a judge FAIL on an essay claim.
+    Replaces untraceable claims / fixes judge violations, then re-judges via
+    `verify_grounded_essay`. Returns the repaired dict iff re-judge PASSES, else None.
+    """
+    if not ranked_facts or not judge_errors:
+        return None
+    min_s, max_s = _requested_sentence_bounds(question)
+    need_company = requires_company_grounding(question) if question else bool(sources.get("jd_text"))
+
+    # Path A: Bounded 1-shot LLM rewrite when an LLM caller is supplied or live URL is active
+    caller = llm_fn
+    if caller is None and bool((sources.get("url") or "").startswith("http")):
+        caller = _llm_call
+    if caller is not None:
+        top_fact_ids = [fid for fid, _, _ in ranked_facts[:6]]
+        facts_block = "\n".join(f"[{fid}] {CANDIDATE_FACTS[fid]['text']}" for fid in top_fact_ids)
+        repair_user = (
+            f"QUESTION: {question}\n"
+            f"SENTENCE COUNT REQUIRED: {min_s} to {max_s} sentences\n"
+            f"FAILED DRAFT:\n{draft_answer}\n\n"
+            f"JUDGE ERRORS TO FIX:\n- " + "\n- ".join(judge_errors[:6]) + "\n\n"
+            f"VERIFIED CANDIDATE FACTS:\n{facts_block}\n"
+            + (
+                f"\nCOMPANY SOURCES — ABOUT PAGE:\n{(sources.get('about_text') or '')[:2000]}\n"
+                f"\nCOMPANY SOURCES — JOB DESCRIPTION:\n{(sources.get('jd_text') or '')[:3000]}\n"
+                if need_company
+                else ""
+            )
+        )
+        try:
+            d = caller(_REWRITE_REPAIR_SYSTEM, repair_user)
+        except Exception as e:
+            logger.debug(f"[GROUNDED_ESSAY] Rewrite-repair LLM call failed: {e}")
+            d = None
+        if isinstance(d, dict) and not d.get("cannot_ground"):
+            raw_items = d.get("sentences") or d.get("claims") or []
+            repaired_claims: List[Dict[str, Any]] = []
+            if isinstance(raw_items, list) and raw_items:
+                for item in raw_items[:max_s]:
+                    if isinstance(item, dict) and item.get("sentence"):
+                        s_clean = _clean_prose_sentence(str(item["sentence"]))
+                        repaired_claims.append({
+                            "sentence": s_clean,
+                            "candidate_fact_ids": item.get("candidate_fact_ids") or [],
+                            "company_quotes": item.get("company_quotes") or [],
+                        })
+                repaired_answer = " ".join(c["sentence"] for c in repaired_claims)
+            else:
+                repaired_answer = _clean_prose_sentence(str(d.get("answer") or ""))
+                repaired_claims = [{"sentence": s} for s in split_sentences(repaired_answer)[:max_s]]
+                repaired_answer = " ".join(c["sentence"] for c in repaired_claims)
+
+            ok2, errs2 = verify_grounded_essay(repaired_answer, repaired_claims, sources, question=question)
+            if ok2:
+                logger.info(f"[GROUNDED_ESSAY] Rewrite-repair (LLM) PASSED re-judge for '{question}'")
+                return {
+                    "answer": repaired_answer,
+                    "claims": repaired_claims,
+                    "repaired": True,
+                    "repair_errors_fixed": list(judge_errors),
+                }
+            logger.info(f"[GROUNDED_ESSAY] Rewrite-repair (LLM) failed re-judge: {errs2[:3]}")
+
+    # Path B: Deterministic sentence-level claim repair (keep verified sentences, replace failing ones
+    # with verified CANDIDATE_FACTS / deterministic composer, then re-judge once).
+    det = compose_deterministic_grounded_essay(sources, ranked_facts, question=question)
+    if det:
+        ok_det, _ = verify_grounded_essay(det["answer"], det["claims"], sources, question=question)
+        if ok_det:
+            logger.info(f"[GROUNDED_ESSAY] Rewrite-repair (deterministic) PASSED re-judge for '{question}'")
+            return {
+                "answer": det["answer"],
+                "claims": det["claims"],
+                "repaired": True,
+                "repair_errors_fixed": list(judge_errors),
+            }
+    return None
+
+
 def _halt(question: str, reason: str) -> None:
     from app.services.form_guards import FormHaltException
     raise FormHaltException(
         HALT_CODE,
-        f"ESSAY_UNGROUNDED: Cannot write a grounded answer for '{question}': {reason}. "
-        f"Bot never writes generic filler — halting and parking.",
+        f"ESSAY_UNGROUNDED: Cannot write a grounded answer for verbatim question: \"{question}\". "
+        f"Reason: {reason}. Bot never writes generic filler — halting and parking.",
         question=question,
     )
 
@@ -1862,7 +2024,7 @@ def write_grounded_open_answer(
         )
     )
 
-    # Only call external LLM when an live HTTP URL is in context (keeps unit tests instant & deterministic)
+    # Only call external LLM when a live HTTP URL is in context (keeps unit tests instant & deterministic)
     use_live_llm = bool(sources.get("url", "").startswith("http"))
     last_errors: List[str] = []
     if use_live_llm:
@@ -1908,7 +2070,31 @@ def write_grounded_open_answer(
                 logger.info(f"[GROUNDED_ESSAY] Wrote grounded answer (LLM) for '{question}': {answer}")
                 return answer
             last_errors = errs
-            logger.info(f"[GROUNDED_ESSAY] LLM draft rejected for '{question}': {errs[:3]}")
+            logger.info(f"[GROUNDED_ESSAY] LLM draft rejected for '{question}': {errs[:3]} — triggering 1 bounded rewrite-repair")
+            repaired = rewrite_repair_grounded_essay(
+                answer, claims, errs, sources, ranked_facts, question=question
+            )
+            if repaired:
+                rec = {
+                    "answer": repaired["answer"],
+                    "claims": repaired["claims"],
+                    "repaired": True,
+                    "repair_errors_fixed": repaired.get("repair_errors_fixed") or errs,
+                    "question": question,
+                    "company": sources.get("company", ""),
+                    "url": sources.get("url", ""),
+                    "title": sources.get("title", ""),
+                    "jd_source": sources.get("jd_source", ""),
+                    "about_source": sources.get("about_source", ""),
+                    "jd_text": sources.get("jd_text", ""),
+                    "about_text": sources.get("about_text", ""),
+                    "created_at": datetime.now().isoformat(),
+                }
+                with _LOCK:
+                    _cache_put(_ESSAY_CACHE, cache_key, rec)
+                _register(question, rec)
+                logger.info(f"[GROUNDED_ESSAY] Wrote repaired grounded answer for '{question}': {repaired['answer']}")
+                return repaired["answer"]
 
     # Deterministic grounded synthesis (guaranteed 100% grounded in CANDIDATE_FACTS + JD/about, verified by same gate)
     det = compose_deterministic_grounded_essay(sources, ranked_facts, question=question)

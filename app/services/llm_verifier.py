@@ -441,15 +441,16 @@ async def llm_pre_submit_audit(
                                 clean_opts = [o for o in opts if o and not any(re.match(p, o, re.IGNORECASE) for p in placeholder_patterns)]
                                 if clean_opts:
                                     is_loc = any(k in (f.get("name", "") + " " + f.get("label", "")).lower() for k in ["location", "city", "country", "state", "office"])
-                                    if is_loc:
-                                        try:
-                                            from form_filler import DeterministicEngine
+                                    chosen_o = None
+                                    try:
+                                        from form_filler import DeterministicEngine
+                                        if is_loc:
                                             chosen_o = DeterministicEngine.pick_best_location_choice(clean_opts)
-                                        except Exception:
-                                            chosen_o = clean_opts[0]
-                                    else:
-                                        chosen_o = clean_opts[0]
-                                    if chosen_o:
+                                        else:
+                                            chosen_o = DeterministicEngine.solve(f.get("label") or f.get("name") or "", clean_opts, is_required=False)
+                                    except Exception:
+                                        chosen_o = None
+                                    if chosen_o and chosen_o in clean_opts:
                                         await sel_loc.select_option(label=chosen_o)
                                         await sel_loc.evaluate("el => el.dispatchEvent(new Event('change', { bubbles: true }))")
                                         val = chosen_o

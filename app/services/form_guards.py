@@ -59,10 +59,14 @@ class FormHaltException(Exception):
         message: str,
         question: str = "",
         choices: Optional[List[str]] = None,
-        screenshot_path: Optional[str] = None
+        screenshot_path: Optional[str] = None,
+        root_cause_class: str = "",
+        diagnostics: Optional[Dict[str, Any]] = None,
     ):
         self.code = code
         self.reason = code
+        self.root_cause_class = root_cause_class or code.lower()
+        self.diagnostics = diagnostics or {}
         self.message = message
         self.question = question
         self.choices = choices or []
@@ -188,7 +192,10 @@ RESIDENTIAL_RESIDENCE_PATTERNS = [
     r"country\s*of\s*residence",
     r"current\s*country",
     r"where\s*do\s*you\s*(?:currently\s*)?reside",
-    r"city\s*and\s*state\s*(?:you\s*)?reside",
+    r"which\s*city\s*(?:and|&|,)\s*state",
+    r"city\s*and\s*state\s*(?:you\s*|do\s*you\s*)?(?:currently\s*)?reside",
+    r"primary\s*place\s*of\s*residence",
+    r"(?:where\s*is\s*your\s*)?legal\s*residence",
     r"are\s*you\s*located\s*in\s*the\s*(?:united\s*states|us|usa)",
     r"do\s*you\s*currently\s*reside\s*in\s*the\s*u\.?s\.?",
     r"current\s*address",
@@ -625,6 +632,14 @@ def is_conditional_followup_question(
     if re.search(r"\b(?:sponsorship|visa)\b", q_low) and re.search(r"\bif\s+(?:yes|you\s+(?:require|need|will\s+require))\b", q_low):
         return False
 
+    # Never treat "If other, please specify" as a false/blank conditional when parent actually selected "Other"!
+    if (
+        re.search(r"\bif\s+(?:you\s+(?:selected|chose|answered)\s+)?['\"]?other['\"]?,?\s*(?:please\s+)?specify\b|\bother\s*\(?please\s+specify\)?", q_low)
+        and parent_answer is not None
+        and str(parent_answer).strip().lower() == "other"
+    ):
+        return False
+
     # 1. Stateless conditional follow-up match
     if any(re.search(pat, q_low, re.IGNORECASE) for pat in CONDITIONAL_FOLLOWUP_PATTERNS):
         return True
@@ -639,6 +654,7 @@ def is_conditional_followup_question(
             is_how_did_you_hear_question(parent_question)
             and "referral" not in pa.lower()
             and "employee" not in pa.lower()
+            and pa.lower() != "other"
         )
         if (parent_is_negative or parent_is_non_referral_source) and not _CORE_STANDALONE_FIELD_RE.search(q_low):
             if _DEPENDENT_FOLLOWUP_CUE_RE.search(q_low):
@@ -1142,7 +1158,7 @@ def solve_office_preference_multi(
 
     q_low = question.lower()
     is_select_all = bool(
-        re.search(r"\b(?:select\s+all|check\s+all|all\s+that\s+apply|open\s+to\s+working\s+from|multiple\s+locations|locations?\s+would\s+you\s+be\s+open)\b", q_low)
+        re.search(r"\b(?:select\s+all|check\s+all|all\s+that\s+apply|select\s+multiple|open\s+to\s+working\s+from|open\s+to\b|multiple\s+locations|locations?\s+would\s+you\s+be\s+open)\b", q_low)
     )
     if is_select_all:
         return all_us
@@ -1192,6 +1208,10 @@ def is_current_location_or_proximity_question(question: str, choices: Optional[L
 
     # Never treat relocation assistance or timing as proximity
     if is_relocation_assistance_question(q) or is_relocation_timing_question(q):
+        return False
+
+    # Pure open-ended residential address / city-and-state questions are NOT yes/no proximity checks
+    if not choices and any(re.search(pat, q, re.IGNORECASE) for pat in RESIDENTIAL_RESIDENCE_PATTERNS):
         return False
 
     # If it is a willingness question (or choices express willingness to work in office), it is NOT current-location proximity
@@ -1744,19 +1764,42 @@ def format_missing_info_request(code: str, question: str, url: str, company: str
         "OPTION_LABEL_UNREADABLE",
         "TOGGLE_UNREADABLE",
         "EDUCATION_DATE_INCOMPLETE",
+        "UPLOAD_UNVERIFIED",
     }
 
+    # Section 6 Alert Quality: run checked-fields / derivation diagnostics & bot-bug self-check
+    diag_block = ""
+    is_bot_bug_unmapped = False
+    if code in ("UNMAPPED_SCREENING_QUESTION", "MISSING_REQUIRED_FIELDS", "PLAN_BLOCKED_REQUIRED_UNKNOWN", "MISSING_INFO_REQUEST"):
+        try:
+            from app.services.label_and_derivation import diagnose_unmapped_question
+            diag = diagnose_unmapped_question(question, choices=choices)
+            is_bot_bug_unmapped = bool(diag.get("bot_bug"))
+            checked_str = ", ".join(diag.get("checked_record_fields") or [])
+            derivs_str = ", ".join(diag.get("derivations_attempted") or [])
+            diag_block = (
+                f"\nDiagnostics:\n"
+                f"• Root-Cause Class: {diag.get('root_cause_class')}\n"
+                f"• Record Fields Checked: {checked_str}\n"
+                f"• Derivations Attempted: {derivs_str}\n"
+            )
+            if is_bot_bug_unmapped:
+                diag_block += f"• BOT BUG DETECTED: {diag.get('bot_bug_detail')}\n"
+        except Exception:
+            pass
+
     guidance = ""
-    if code in BOT_SIDE_DEFECT_CODES:
+    if code in BOT_SIDE_DEFECT_CODES or is_bot_bug_unmapped:
         guidance = (
             f"🛠️ Bot-Side Defect ({code}) — Action NOT Required From You\n"
-            f"This is a bot-side defect; you are NOT expected to answer this alert. "
+            f"This is a bot-side defect (fact exists in candidate record/derivation or portal widget bug); "
+            f"you are NOT expected to answer this alert. "
             f"The application is safely parked and will become retryable once the bot fix deploys."
         )
     elif code == "TRAVEL_DECISION_REQUIRED":
         guidance = "⚠️ Action Required: Travel Requirement Decision Needed\nStanding policy: No canonical travel willingness answer is on file. Halting without guessing."
     elif code == "UNMAPPED_SCREENING_QUESTION":
-        guidance = "⚠️ Action Required: Unmapped Screening Question\nStanding policy (No Guessing): No canonical answer exists in profile.json for this question. Halting without guessing."
+        guidance = "⚠️ Action Required: Unmapped Screening Question\nStanding policy (No Guessing): No canonical answer exists in profile.json for this question after checking all candidate record fields and derivations. Halting without guessing."
     elif code == "RELOCATION_DECISION_REQUIRED":
         guidance = "⚠️ Action Required: Relocation / In-Office Decision Needed\nStanding policy: The bot never guesses or assumes your relocation or in-office willingness."
     elif code in ["HUB_NOT_NEAR_RESIDENCE", "PROXIMITY_REQUIREMENT_UNMET"]:
@@ -1784,7 +1827,7 @@ def format_missing_info_request(code: str, question: str, url: str, company: str
 
     footer = (
         "🛠️ Bot-Side Park: You are NOT expected to answer. This posting is parked (max 1 alert / 24h) and becomes retryable once fixed."
-        if code in BOT_SIDE_DEFECT_CODES
+        if (code in BOT_SIDE_DEFECT_CODES or is_bot_bug_unmapped)
         else "⏱️ 24-Hour Review Window: Please provide the canonical answer or review directly in browser. Application is safely parked until your response."
     )
 
@@ -1793,7 +1836,8 @@ def format_missing_info_request(code: str, question: str, url: str, company: str
         f"• Company: {company}\n"
         f"• Posting: {url}\n\n"
         f"Question Verbatim:\n{question}\n"
-        f"{choices_str}\n"
+        f"{choices_str}"
+        f"{diag_block}\n"
         f"{footer}"
     )
     return msg

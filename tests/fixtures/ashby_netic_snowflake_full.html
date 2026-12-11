@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Netic + Snowflake — Ashby Full Widget Fixture (6cf904cf)</title></head>
+<body>
+<div id="spinner">Fetching application form</div>
+<form id="ashby_form" style="display:none;">
+  <!-- Autofill from resume dropzone (must be skipped in favor of real Resume* input!) -->
+  <div class="ashby-application-form-autofill-pane">
+    <p>Autofill from resume — Upload your resume here to autofill key application fields.</p>
+    <input type="file" id="autofill_file" />
+  </div>
+
+  <div class="ashby-application-form-field-entry">
+    <label class="ashby-application-form-question-title" for="_systemfield_name">Name*</label>
+    <input type="text" id="_systemfield_name" name="_systemfield_name" required />
+  </div>
+  <div class="ashby-application-form-field-entry">
+    <label class="ashby-application-form-question-title" for="_systemfield_email">Email*</label>
+    <input type="email" id="_systemfield_email" name="_systemfield_email" required />
+  </div>
+
+  <!-- Real Resume* dropzone: Ashby clears input.files[0] after upload and renders a chip with Replace button! -->
+  <div class="ashby-application-form-field-entry" id="resume_entry">
+    <label class="ashby-application-form-question-title" for="_systemfield_resume">Resume*</label>
+    <input type="file" id="_systemfield_resume" name="_systemfield_resume" required />
+    <div id="ashby_resume_chip" class="ashby-upload-chip" style="display:none;">
+      <span class="chip-filename"></span>
+      <button type="button">Replace</button>
+    </div>
+  </div>
+
+  <!-- Two nameless autocompletes (NO id, NO name -> must get unique data-fe-id, ZERO .first collisions!) -->
+  <div class="ashby-application-form-field-entry" id="ac_loc_card">
+    <label class="ashby-application-form-question-title">Current Location*</label>
+    <input type="text" class="ashby-application-form-input-autocomplete" placeholder="Start typing..." required />
+  </div>
+  <div class="ashby-application-form-field-entry" id="ac_age_card">
+    <label class="ashby-application-form-question-title">Which age group do you belong to?</label>
+    <input type="text" class="ashby-application-form-input-autocomplete" placeholder="Start typing..." />
+  </div>
+
+  <!-- Date input with calendar popover (must dismiss popover via Escape/blur!) -->
+  <div class="ashby-application-form-field-entry">
+    <label class="ashby-application-form-question-title" for="start_date_inp">Earliest start date*</label>
+    <input type="text" id="start_date_inp" class="custom-date-widget" placeholder="YYYY-MM-DD" required />
+    <div id="cal_popup" style="display:none;">January 2027 Calendar Popup</div>
+  </div>
+
+  <!-- Number/salary field -->
+  <div class="ashby-application-form-field-entry">
+    <label class="ashby-application-form-question-title" for="salary_num">Expected annual salary*</label>
+    <input type="number" id="salary_num" name="salary_num" required />
+  </div>
+
+  <!-- Snowflake-style UPPERCASE YES/NO toggles (both Yes and No answers tested!) -->
+  <fieldset class="ashby-application-form-field-entry">
+    <label class="ashby-application-form-question-title">In office attendance is an essential function for this role. Do you currently reside within commuting distance or are you open to relocation to the local office?*</label>
+    <input type="checkbox" name="toggle_in_office" style="display:none;" />
+    <button type="button" class="yesno-btn" onclick="activateToggle(this, true)">YES</button>
+    <button type="button" class="yesno-btn" onclick="activateToggle(this, false)">NO</button>
+  </fieldset>
+
+  <fieldset class="ashby-application-form-field-entry">
+    <label class="ashby-application-form-question-title">Have you ever been directly employed by any government or military entity?*</label>
+    <input type="checkbox" name="toggle_gov" style="display:none;" />
+    <button type="button" class="yesno-btn" onclick="activateToggle(this, true)">YES</button>
+    <button type="button" class="yesno-btn" onclick="activateToggle(this, false)">NO</button>
+  </fieldset>
+
+  <!-- Netic degree + major AND graduation month/year -->
+  <div class="ashby-application-form-field-entry">
+    <label class="ashby-application-form-question-title" for="deg_maj">What degree and major are you pursuing (or did you complete)?*</label>
+    <input type="text" id="deg_maj" name="deg_maj" required />
+  </div>
+  <div class="ashby-application-form-field-entry">
+    <label class="ashby-application-form-question-title" for="grad_my">When do you graduate (or when did you graduate)? Month and year*</label>
+    <input type="text" id="grad_my" name="grad_my" required />
+  </div>
+
+  <!-- Optional Additional Information (must stay blank, NEVER ESSAY_HALT!) -->
+  <div class="ashby-application-form-field-entry">
+    <label class="ashby-application-form-question-title" for="addl_info">Additional Information</label>
+    <textarea id="addl_info" name="addl_info"></textarea>
+  </div>
+
+  <!-- Multi-select checkbox group (must pick by label, NEVER by position!) -->
+  <fieldset class="ashby-application-form-field-entry ashby-application-form-input-checkbox-group">
+    <label class="ashby-application-form-question-title">Which of our office locations would you be open to working from? (Select all that apply)*</label>
+    <label for="cb_lon"><input type="checkbox" id="cb_lon" name="London, UK" />London, UK</label>
+    <label for="cb_sf"><input type="checkbox" id="cb_sf" name="San Francisco, CA" />San Francisco, CA</label>
+    <label for="cb_ny"><input type="checkbox" id="cb_ny" name="New York, NY" />New York, NY</label>
+  </fieldset>
+
+  <!-- Standalone GDPR consent checkbox OUTSIDE .ashby-application-form-field-entry -->
+  <div class="gdpr-footer">
+    <p>We retain candidate records for up to 24 months per our Candidate Privacy Notice.</p>
+    <label for="gdpr_agree"><input type="checkbox" id="gdpr_agree" />I agree</label>
+  </div>
+</form>
+<script>
+  // Simulate Ashby SPA delay ("Fetching application form" for 400ms before mounting form)
+  setTimeout(() => {
+    document.getElementById('spinner').style.display = 'none';
+    document.getElementById('ashby_form').style.display = 'block';
+  }, 400);
+
+  // Ashby real upload behavior: render chip and CLEAR input.value / files[]!
+  document.getElementById('_systemfield_resume').addEventListener('change', (e) => {
+    if (e.target.files && e.target.files[0]) {
+      const fname = e.target.files[0].name;
+      setTimeout(() => {
+        const chip = document.getElementById('ashby_resume_chip');
+        chip.querySelector('.chip-filename').innerText = fname;
+        chip.style.display = 'block';
+        e.target.value = ''; // Clears input.files[0]!
+      }, 250);
+    }
+  });
+
+  // Calendar popup opens on focus/click and closes on Escape or blur
+  const sd = document.getElementById('start_date_inp');
+  const cp = document.getElementById('cal_popup');
+  sd.addEventListener('focus', () => { cp.style.display = 'block'; });
+  sd.addEventListener('keydown', (e) => { if (e.key === 'Escape') cp.style.display = 'none'; });
+  sd.addEventListener('blur', () => { cp.style.display = 'none'; });
+
+  // Uppercase YES/NO toggle state handler
+  function activateToggle(btn, isYes) {
+    const fs = btn.closest('fieldset');
+    fs.querySelectorAll('button').forEach(b => {
+      b.classList.remove('_active_abc');
+      b.setAttribute('aria-pressed', 'false');
+    });
+    btn.classList.add('_active_abc');
+    btn.setAttribute('aria-pressed', 'true');
+    const cb = fs.querySelector('input[type="checkbox"]');
+    if (cb) cb.checked = isYes;
+  }
+</script>
+</body>
+</html>

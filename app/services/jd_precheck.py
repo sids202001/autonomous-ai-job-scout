@@ -24,6 +24,10 @@ SPONSORSHIP_BAR_PATTERNS = [
     r"u\.?s\.?\s*citizenship\s+(?:is\s+)?required",
     r"active\s+(?:top\s+secret|secret|ts/sci)\s+(?:security\s+)?clearance\s+(?:is\s+)?required",
     r"requires?\s+(?:an?\s+)?active\s+(?:u\.?s\.?\s*)?(?:government\s+)?security\s+clearance",
+    r"(?:do|does|will)\s+not\s+sponsor\s+(?:new\s+)?(?:initial\s+)?h-?1b",
+    r"\bh-?1b\s+transfer\s+only\b",
+    r"only\s+(?:support|sponsor|accept|consider)[^.\n]{0,60}\bh-?1b\s+transfer",
+    r"(?:f-?1|opt|stem\s+opt)[^.\n]{0,140}\bnot\s+eligible\b",
 ]
 
 OTHER_LANGUAGES = [

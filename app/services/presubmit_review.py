@@ -98,7 +98,12 @@ def _evaluate_field_deterministic(
     Returns: {"field": label, "value": val, "verdict": "PASS"|"FAIL"|"UNCERTAIN", "reason": str}
     """
     label = (field.get("label") or field.get("name") or "").strip()
-    q_low = label.lower()
+    try:
+        from app.services.label_and_derivation import strip_section_headers_and_suffixes
+        clean_label = strip_section_headers_and_suffixes(label) or label
+    except Exception:
+        clean_label = label
+    q_low = clean_label.lower()
     val = str(field.get("value") if field.get("value") is not None else "").strip()
     val_low = val.lower()
     ftype = (field.get("type") or "text").lower()
@@ -222,12 +227,13 @@ def _evaluate_field_deterministic(
             return _fail(f"Source '{val}' is not 'Company Website' or 'Job board'")
         return _pass("Source approved (Company Website / Job board)")
 
-    # 12. 50-miles / proximity (truthful DC-based or "No, but willing to relocate")
+    # 12. 50-miles / proximity (truthful DC-based, OR compound "commuting distance OR open to relocation")
     if re.search(r"within\s*\d+\s*miles|commut(?:ing|able)\s*distance", q_low):
         is_dc_q = any(k in q_low for k in ["washington", "dc", "district of columbia", "arlington", "alexandria", "virginia"])
-        if not is_dc_q and re.match(r"^yes\b", val_low):
+        allows_reloc = bool(re.search(r"\b(?:or\s+.*relocat(?:e|ing|ion)|(?:open|willing|able|intend)\s+to\s+relocat(?:e|ing|ion))\b", q_low))
+        if not is_dc_q and not allows_reloc and re.match(r"^yes\b", val_low):
             return _fail(f"Untruthful 50-mile proximity answer '{val}' for non-DC office")
-        return _pass("Proximity answer truthful for Washington, DC")
+        return _pass("Proximity/relocation answer truthful for Washington, DC (willing to relocate anywhere in US)")
 
     # 13. Relocation willingness
     if re.search(r"willing\s*to\s*relocate|open\s*to\s*relocat", q_low) and "within" not in q_low:
@@ -235,8 +241,18 @@ def _evaluate_field_deterministic(
             return _fail(f"Relocation willingness must be Yes, got '{val}'")
         return _pass("Relocation == Yes")
 
-    # 14. Salary
+    # 14. Salary (exact 100000 / 100k OR range containing 100000 like "$80,000 - $100,000")
     if re.search(r"(?:expected|desired|target|annual)\s*(?:salary|compensation)", q_low):
+        nums = [int(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", val)]
+        if len(nums) >= 2:
+            lo, hi = min(nums[0], nums[1]), max(nums[0], nums[1])
+            # Normalize shorthand like 80-100 -> 80000-100000
+            if hi < 1000:
+                lo *= 1000
+                hi *= 1000
+            if lo <= 100000 <= hi:
+                return _pass(f"Salary range '{val}' contains 100000")
+            return _fail(f"Salary mismatch: filled '{val}', expected range containing 100000")
         digits = re.sub(r"[^0-9]", "", val)
         if digits and digits not in ("100000", "100"):
             return _fail(f"Salary mismatch: filled '{val}', expected 100000")
@@ -368,6 +384,23 @@ def _evaluate_field_deterministic(
 
     if profile_strings and any(val_low == ps or (len(val_low) >= 4 and val_low in ps) for ps in profile_strings):
         return _pass("Value grounded directly in profile.json")
+
+    try:
+        from app.services.label_and_derivation import classify_canonical_question
+        can_res = classify_canonical_question(
+            label,
+            choices=[val] if ftype in ("radio", "select", "toggle", "checkbox") else None,
+            profile=profile,
+            widget_type=ftype,
+            parent_question=parent_question,
+            parent_answer=parent_answer,
+        )
+        if can_res is not None and can_res.answer is not None:
+            exp_s = str(can_res.answer).strip().lower()
+            if exp_s == val_low or (isinstance(can_res.answer, list) and any(str(x).strip().lower() == val_low for x in can_res.answer)):
+                return _pass(f"Matches derived/canonical rule ({can_res.canonical_class}: {can_res.derivation})")
+    except Exception:
+        pass
 
     try:
         from form_filler import DeterministicEngine
@@ -622,7 +655,7 @@ async def extract_dom_fields_for_review(page) -> List[Dict[str, Any]]:
             seenToggleCards.add(q);
             let sel = '';
             btns.forEach(b => {
-                if (b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-checked') === 'true' || /active|selected|_active_/.test(b.className)) {
+                if (b.getAttribute('aria-pressed') === 'true' || b.getAttribute('aria-checked') === 'true' || /active|selected|_active_/i.test(b.className)) {
                     sel = (b.innerText || b.getAttribute('data-option') || '').trim();
                 }
             });
@@ -671,21 +704,25 @@ async def extract_dom_fields_for_review(page) -> List[Dict[str, Any]]:
             if (q) fields.push({label: q, value: val, type: el.tagName.toLowerCase() === 'textarea' ? 'textarea' : (el.type || 'text'), required: req});
         });
 
-        // 4. React-Select containers (Greenhouse — single & multi-select)
-        document.querySelectorAll('.select__container').forEach(cont => {
+        // 4. React-Select containers (Greenhouse — single & multi-select, incl. .select-shell)
+        const seenSelectShells = new Set();
+        document.querySelectorAll('.select__container, .select-shell').forEach(cont => {
             if (cont.offsetParent === null) return;
-            const lbl = cont.querySelector('label');
-            const multiEls = Array.from(cont.querySelectorAll('.select__multi-value__label, [class*="multiValueLabel"], [class*="multi-value__label"]'));
+            const root = cont.closest('.select-shell') || cont;
+            if (seenSelectShells.has(root)) return;
+            seenSelectShells.add(root);
+            const lbl = root.querySelector('label') || (root.closest('.field') ? root.closest('.field').querySelector('label') : null);
+            const multiEls = Array.from(root.querySelectorAll('.select__multi-value__label, [class*="multiValueLabel"], [class*="multi-value__label"]'));
             const multiVals = [...new Set(multiEls.map(m => (m.innerText || '').replace(/×/g, '').trim()).filter(Boolean))];
             let val = '';
             if (multiVals.length > 0) {
                 val = multiVals.join(', ');
             } else {
-                const valEl = cont.querySelector('.select__single-value, [class*="singleValue"], [class*="single-value"]');
+                const valEl = root.querySelector('.select__single-value, [class*="singleValue"], [class*="single-value"]');
                 val = valEl ? valEl.innerText.trim() : '';
             }
             const q = lbl ? lbl.innerText.replace(/[✱*]/g, '').trim() : '';
-            const req = Boolean(cont.innerText.includes('*') || cont.querySelector('[aria-required="true"]'));
+            const req = Boolean(root.innerText.includes('*') || root.innerText.includes('✱') || root.querySelector('[aria-required="true"], .required'));
             if (q) fields.push({label: q, value: val, type: 'select', required: req});
         });
 

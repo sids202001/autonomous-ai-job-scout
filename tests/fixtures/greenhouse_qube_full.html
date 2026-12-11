@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Qube Research & Technologies — Post Trade Support Engineer (Greenhouse 8964966002)</title></head>
+<body>
+<form id="application_form">
+  <div class="field"><label for="first_name">First Name *</label><input id="first_name" name="first_name" type="text" required /></div>
+  <div class="field"><label for="last_name">Last Name *</label><input id="last_name" name="last_name" type="text" required /></div>
+  <div class="field"><label for="email">Email *</label><input id="email" name="email" type="email" required /></div>
+
+  <!-- Phone country Remix React-Select (#country) + phone input -->
+  <div class="field">
+    <div class="select-shell">
+      <label for="country">Country *</label>
+      <div class="select__container">
+        <div class="select__control" onclick="toggleMenu('menu_country')">
+          <span class="select__single-value" id="val_country"></span>
+          <input id="country" class="select__input" type="text" />
+        </div>
+        <div class="select__menu" id="menu_country" style="display:none;">
+          <div class="select__option" onclick="pickSingle('val_country','menu_country','United Kingdom +44')">United Kingdom +44</div>
+          <div class="select__option" onclick="pickSingle('val_country','menu_country','United States +1')">United States +1</div>
+          <div class="select__option" onclick="pickSingle('val_country','menu_country','India +91')">India +91</div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <div class="field"><label for="phone">Phone *</label><input id="phone" name="phone" type="tel" required /></div>
+
+  <!-- Location combobox WITHOUT #candidate-location (tests fixed non-inverted branch!) -->
+  <div class="field">
+    <div class="select__container">
+      <label>Location *</label>
+      <div class="select__control" onclick="toggleMenu('menu_loc')">
+        <span class="select__single-value" id="val_loc"></span>
+        <input class="select__input" type="text" />
+      </div>
+      <div class="select__menu" id="menu_loc" style="display:none;">
+        <div class="select__option" onclick="pickSingle('val_loc','menu_loc','Washington, District of Columbia, United States')">Washington, District of Columbia, United States</div>
+        <div class="select__option" onclick="pickSingle('val_loc','menu_loc','New York, NY, United States')">New York, NY, United States</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Resume upload with chip rendering (clears files[] like modern SPA uploaders) -->
+  <div class="field" id="resume_field">
+    <label for="resume">Resume/CV *</label>
+    <input type="file" id="resume" name="resume" required />
+    <div class="upload-chip" id="gh_resume_chip" style="display:none;">
+      <span class="filename"></span>
+      <button type="button" class="remove-btn">Remove</button>
+    </div>
+  </div>
+
+  <!-- Optional cover letter field whose description contains the word "required" (must NOT trigger false-positive required!) -->
+  <div class="field" id="opt_cover_note">
+    <label for="cover_note">Additional Note</label>
+    <p class="question-description">No cover letter required for this role.</p>
+    <textarea id="cover_note" name="cover_note"></textarea>
+  </div>
+
+  <!-- Mandatory Qube Research bug: Graduation Year with sibling/outer Privacy Policy description -->
+  <div class="field-wrapper">
+    <div class="field">
+      <div class="select-shell">
+        <label for="4024620002">Graduation Year *</label>
+        <div class="select__container">
+          <div class="select__control" onclick="toggleMenu('menu_grad')">
+            <span class="select__single-value" id="val_grad"></span>
+            <input id="4024620002" name="question_4024620002" class="select__input" type="text" aria-required="true" />
+          </div>
+          <div class="select__menu" id="menu_grad" style="display:none;">
+            <div class="select__option" onclick="pickSingle('val_grad','menu_grad','2021')">2021</div>
+            <div class="select__option" onclick="pickSingle('val_grad','menu_grad','2022')">2022</div>
+            <div class="select__option" onclick="pickSingle('val_grad','menu_grad','2023')">2023</div>
+            <div class="select__option" onclick="pickSingle('val_grad','menu_grad','2024')">2024</div>
+            <div class="select__option" onclick="pickSingle('val_grad','menu_grad','2025')">2025</div>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="question-description">Privacy Policy</div>
+  </div>
+
+  <!-- Multi-select React-Select with [] suffix (US office locations) -->
+  <div class="field">
+    <div class="select-shell">
+      <label for="4024620099">Which of our office locations would you be open to working from? (Select all that apply) *</label>
+      <div class="select__container">
+        <input type="hidden" name="question_4024620099[]" value="" />
+        <div class="select__control select__value-container--is-multi" aria-multiselectable="true" onclick="toggleMenu('menu_offices')">
+          <div id="multi_vals_offices"></div>
+          <input id="4024620099" name="question_4024620099[]" class="select__input" type="text" />
+        </div>
+        <div class="select__menu" id="menu_offices" style="display:none;">
+          <div class="select__option" onclick="pickMulti('multi_vals_offices','London, UK')">London, UK</div>
+          <div class="select__option" onclick="pickMulti('multi_vals_offices','New York, NY')">New York, NY</div>
+          <div class="select__option" onclick="pickMulti('multi_vals_offices','San Francisco, CA')">San Francisco, CA</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Education date selects (abbreviated month "Jan"/"May" + year inputs) -->
+  <div class="field">
+    <div class="select__container">
+      <label>Start Date Month</label>
+      <div class="select__control" onclick="toggleMenu('menu_sm0')">
+        <span class="select__single-value" id="val_sm0"></span>
+        <input id="start-month--0" class="select__input" type="text" />
+      </div>
+      <div class="select__menu" id="menu_sm0" style="display:none;">
+        <div class="select__option" onclick="pickSingle('val_sm0','menu_sm0','Jan')">Jan</div>
+        <div class="select__option" onclick="pickSingle('val_sm0','menu_sm0','Feb')">Feb</div>
+      </div>
+    </div>
+    <input id="start-year--0" type="text" />
+    <div class="select__container">
+      <label>End Date Month</label>
+      <div class="select__control" onclick="toggleMenu('menu_em0')">
+        <span class="select__single-value" id="val_em0"></span>
+        <input id="end-month--0" class="select__input" type="text" />
+      </div>
+      <div class="select__menu" id="menu_em0" style="display:none;">
+        <div class="select__option" onclick="pickSingle('val_em0','menu_em0','Apr')">Apr</div>
+        <div class="select__option" onclick="pickSingle('val_em0','menu_em0','May')">May</div>
+      </div>
+    </div>
+    <input id="end-year--0" type="text" />
+  </div>
+
+  <!-- EEO native select (must NOT pick clean_opts[0] = "Female"!) -->
+  <div class="field">
+    <label for="eeo_gender">Gender</label>
+    <select id="eeo_gender" name="eeo_gender">
+      <option value="">Please select</option>
+      <option value="Female">Female</option>
+      <option value="Male">Male</option>
+      <option value="Decline">Decline to self-identify</option>
+    </select>
+  </div>
+</form>
+<script>
+  function toggleMenu(id) {
+    const el = document.getElementById(id);
+    el.style.display = (el.style.display === 'none') ? 'block' : 'none';
+  }
+  function pickSingle(valId, menuId, text) {
+    document.getElementById(valId).innerText = text;
+    document.getElementById(menuId).style.display = 'none';
+  }
+  function pickMulti(contId, text) {
+    const c = document.getElementById(contId);
+    if (Array.from(c.querySelectorAll('.select__multi-value__label')).some(x => x.innerText === text)) return;
+    const chip = document.createElement('span');
+    chip.className = 'select__multi-value';
+    chip.innerHTML = `<span class="select__multi-value__label">${text}</span>`;
+    c.appendChild(chip);
+  }
+  document.getElementById('resume').addEventListener('change', (e) => {
+    if (e.target.files && e.target.files[0]) {
+      const chip = document.getElementById('gh_resume_chip');
+      chip.querySelector('.filename').innerText = e.target.files[0].name;
+      chip.style.display = 'block';
+    }
+  });
+</script>
+</body>
+</html>

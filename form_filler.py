@@ -769,8 +769,9 @@ async def enumerate_required_fields(page) -> List[Dict[str, Any]]:
             if (card) {
                 if (card.classList.contains("required") || card.hasAttribute("required")) return true;
                 if (card.querySelector(".required, [required], [class*='required'], [class*='asterisk'], [class*='error'], [aria-invalid='true']")) return true;
-                const text = card.innerText || "";
-                if (text.includes("✱") || text.includes("*") || text.toLowerCase().includes("required")) return true;
+                const lblEl = card.querySelector("label, legend, .label, .text, .application-label, [class*='title']");
+                const lblTxt = lblEl ? (lblEl.innerText || "") : (card.innerText || "").split("\\n")[0];
+                if (lblTxt.includes("✱") || lblTxt.includes("*") || /\\(required\\)/i.test(lblTxt)) return true;
             }
             const nameOrId = ((el.name || "") + " " + (el.id || "")).toLowerCase();
             if (nameOrId.includes("consent") || nameOrId.includes("privacy") || nameOrId.includes("terms")) {
@@ -985,19 +986,30 @@ async def enumerate_required_fields(page) -> List[Dict[str, Any]]:
             });
         });
 
-        // 5. File inputs (resume, etc.)
+        // 5. File inputs (resume, etc.) — accept BOTH input.files[0] AND portal-rendered upload chips (Ashby/GH/Lever)
         const fileEls = Array.from(document.querySelectorAll("input[type='file']"));
         fileEls.forEach(el => {
             const card = getCard(el);
+            const cardText = (card ? card.innerText : "") || "";
+            if (/autofill\s+from\s+resume/i.test(cardText)) return;
             if (!isRequired(el, card)) return;
-            const hasFile = Boolean(el.files && el.files.length > 0) || Boolean(el.value && el.value.trim() !== "");
+            let hasFile = Boolean(el.files && el.files.length > 0) || Boolean(el.value && el.value.trim() !== "");
+            let chipName = "";
+            if (!hasFile && card) {
+                const m = cardText.match(/[\w\-. ]+\.(?:pdf|docx?|txt)/i);
+                const hasReplace = Array.from(card.querySelectorAll("button, [role='button']")).some(b => /\b(replace|remove|delete)\b/i.test((b.innerText || b.getAttribute("aria-label") || "")));
+                if (m || hasReplace) {
+                    hasFile = true;
+                    chipName = m ? m[0].trim() : "chip_attached";
+                }
+            }
             const lbl = getLabel(el) || "Resume";
             results.push({
                 type: "file",
                 id: el.id || "",
                 name: el.name || "",
                 label: lbl,
-                value: hasFile ? (el.files && el.files[0] ? el.files[0].name : "attached") : "",
+                value: hasFile ? (el.files && el.files[0] ? el.files[0].name : (chipName || "attached")) : "",
                 is_filled: hasFile,
                 choices: []
             });
@@ -1144,6 +1156,15 @@ def score_option_match(target_val: Any, opt_text: Any) -> float:
 
     # 3. Numeric range matching (e.g. 120,000 in $100,000 - $140,000)
     if check_numeric_range_match(norm_target, norm_opt):
+        return 0.95
+
+    # Exact affirmative consent cluster (never match negated text like "no, i do not consent")
+    AFFIRMATIVE_CONSENT = {
+        "yes", "i consent", "consent", "i agree", "agree",
+        "i acknowledge", "acknowledge", "i confirm", "confirm",
+        "accept", "i accept", "confirmed", "acknowledged",
+    }
+    if norm_target in AFFIRMATIVE_CONSENT and norm_opt in AFFIRMATIVE_CONSENT:
         return 0.95
 
     # Semantic equivalence clusters (e.g. male/man, female/woman, etc.)
@@ -2159,6 +2180,7 @@ class QuestionBlock:
 def normalize_label(label: str) -> str:
     """
     Unified ATS Label Normalization (Shared across all fields and all ATS portals):
+    0. Strips section headers and boilerplate policy suffixes (e.g. '— Privacy Policy', EEO headers).
     1. Replaces \\xa0 and all Unicode whitespace with standard ASCII space.
     2. Strips parenthetical instructions (e.g. '(please provide dollar amount only)', '(optional)', '(in USD)').
     3. Strips square-bracket instructions (e.g. '[optional]').
@@ -2167,8 +2189,13 @@ def normalize_label(label: str) -> str:
     """
     if not label:
         return ""
+    try:
+        from app.services.label_and_derivation import strip_section_headers_and_suffixes
+        raw = strip_section_headers_and_suffixes(str(label))
+    except Exception:
+        raw = str(label)
     # 1. Replace \xa0 and all Unicode whitespace with standard space
-    text = re.sub(r'[\s\xa0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+', ' ', str(label))
+    text = re.sub(r'[\s\xa0\u1680\u2000-\u200b\u2028\u2029\u202f\u205f\u3000\ufeff]+', ' ', raw)
     # 2. Strip parenthetical instructions e.g. "(please provide dollar amount only)", "(mark all that apply)", "(USD)"
     text = re.sub(r'\s*\([^)]*\)', '', text)
     # 3. Strip square bracket instructions e.g. "[optional]"
@@ -2229,12 +2256,127 @@ class DeterministicEngine:
         parent_answer: Optional[str] = None,
     ) -> Optional[str]:
         """Return a deterministic answer or None to defer to AI."""
-        raw_question = question
-        q = normalize_label(question)
+        try:
+            from app.services.label_and_derivation import (
+                strip_section_headers_and_suffixes,
+                derive_answer_from_records,
+                classify_canonical_question,
+            )
+            raw_question = strip_section_headers_and_suffixes(question) or question
+        except Exception:
+            raw_question = question
+            derive_answer_from_records = None  # type: ignore
+            classify_canonical_question = None  # type: ignore
+        q = normalize_label(raw_question)
         profile = load_profile()
         pi = profile.get("personal_info", {})
         comp = profile.get("compliance_and_eeo", {})
         exp = profile.get("experience", [{}])[0]
+
+        # --- Early H-1B-Transfer-Only / F-1 OPT Ineligibility Guard ---
+        # Candidate is F-1 OPT (STEM Eligible) and requires initial H-1B sponsorship.
+        if (
+            re.search(
+                r"(?:does|do|will)\s+not\s+sponsor\s+(?:new\s+)?(?:initial\s+)?h-?1b|"
+                r"\bh-?1b\s+transfer\s+only\b|"
+                r"(?:f-?1|opt|stem\s+opt)[^.]{0,140}\bnot\s+eligible\b",
+                q,
+                re.IGNORECASE,
+            )
+            or (
+                choices
+                and any(re.search(r"h-?1b\s+transfer\s+only|currently\s+on\s+h-?1b", str(c), re.IGNORECASE) for c in choices)
+                and any(re.search(r"not\s+eligible", str(c), re.IGNORECASE) for c in choices)
+            )
+        ):
+            raise FormHaltException(
+                "JD_INELIGIBLE",
+                f"Posting bars initial H-1B / F-1 OPT sponsorship (H-1B transfer only): '{raw_question[:200]}'",
+                question=raw_question,
+                choices=choices,
+                root_cause_class="jd_ineligible_h1b_transfer_only",
+            )
+
+        # --- Early Residential City/State & Legal Residence Guard (NEVER 'No' or non-DC state!) ---
+        if re.search(
+            r"\b(?:which\s+city\s*(?:and|&|,)\s*state\s+(?:do\s+you\s+)?(?:currently\s+)?reside|"
+            r"primary\s+place\s+of\s+residence|"
+            r"where\s+is\s+your\s+(?:legal|primary|current)\s+residence|"
+            r"state\s+of\s+(?:legal\s+)?residence)\b",
+            q,
+            re.IGNORECASE,
+        ):
+            if choices:
+                for _kw in ("washington, dc", "washington, d.c.", "district of columbia", "washington, district of columbia", "other us", "other u.s.", "united states"):
+                    for _c in choices:
+                        _cl = str(_c).strip().lower()
+                        if _kw in _cl and "washington state" not in _cl and "seattle" not in _cl:
+                            return str(_c).strip()
+                raise FormHaltException(
+                    "HUB_NOT_NEAR_RESIDENCE",
+                    f"Legal residence choices {choices} do not include Washington, DC or a truthful US option for '{raw_question}'.",
+                    question=raw_question,
+                    choices=choices,
+                    root_cause_class="hub_not_near_residence",
+                )
+            return "Washington, DC"
+
+        # --- Early Conditional Follow-ups ("If YES to the above...", "If you selected 'Other'...") ---
+        if (
+            not choices
+            and re.search(
+                r"\bif\s+(?:you\s+(?:selected|chose|answered)\s+)?['\"]?other['\"]?,?\s*(?:please\s+)?(?:specify|let\s+us\s+know|explain|tell\s+us)\b|"
+                r"\bother\s*\(?please\s+specify\)?",
+                q,
+                re.IGNORECASE,
+            )
+            and (
+                str(parent_answer or "").strip().lower() == "other"
+                or re.search(r"\b(?:hear|heard|source|find|learn)\b", q, re.IGNORECASE)
+            )
+        ):
+            return "Company Website"
+
+        if (
+            not choices
+            and re.search(r"\bif\s+yes\s+to\s+(?:the\s+)?above(?:\s+question)?\b", q, re.IGNORECASE)
+            and not re.search(r"\b(?:visa|sponsorship|immigration)\b", q, re.IGNORECASE)
+        ):
+            return "N/A" if is_required else ""
+
+        # --- Early Record Derivation (Graduation year/month/date, Degree+Major, School, GPA,
+        #     Employment dates/durations, Years of experience, Cohort) ---
+        # Runs BEFORE privacy/generic fallbacks so e.g. "Graduation Year — Privacy Policy *"
+        # derives 2024 from education[0] (GMU May 2024) and NEVER falls through or gets hijacked.
+        if derive_answer_from_records is not None:
+            d_res = derive_answer_from_records(raw_question, choices=choices, profile=profile)
+            if d_res is not None and d_res.answer is not None and str(d_res.answer).strip() != "":
+                return str(d_res.answer)
+
+        # --- Early Relatives / Family Members Employed at Company -> No (or N/A if follow-up asks for names) ---
+        if (
+            re.search(
+                r"\b(?:family\s+members?|relatives?|friends?|spouse|partner)\b.{0,80}\b(?:employed|work(?:ing|s|ed)?|at\s+this\s+company|with\s+)",
+                q,
+                re.IGNORECASE,
+            )
+            and not re.search(r"\bgovernment\b", q, re.IGNORECASE)
+        ):
+            if choices:
+                for _c in choices:
+                    if re.match(r"^(?:no|false)\b", str(_c).strip(), re.IGNORECASE):
+                        return str(_c).strip()
+            if re.search(r"\bif\s+yes\b.*\b(?:name|relationship|provide|list)\b", q, re.IGNORECASE):
+                return "N/A"
+            return "No"
+
+        # --- Optional "Additional Information" / "Anything else?" -> leave blank cleanly, never ESSAY_HALT ---
+        try:
+            from app.services.grounded_essay import is_anything_else_question
+            if not choices and not is_required and is_anything_else_question(raw_question):
+                return ""
+        except Exception:
+            pass
 
         # --- Grounded Open-Text Answer Writer (Why-company + any open-text descriptive question) ---
         # Runs after canonical R9 screening halts (e.g. GCP/HRIS/travel) so unowned-skill halts keep their code,
@@ -2471,12 +2613,10 @@ class DeterministicEngine:
             return pi.get("twitter_url", getattr(config, "TWITTER_URL", "")) or ""
 
         # --- How did you hear about us / this opportunity ---
+        if re.search(r"(if\s+you\s+(?:selected|chose|answered)\s+['\"]?other['\"]?.*(?:hear|heard|source|find|learn))", q, re.IGNORECASE):
+            return "Company Website"
         if re.search(r"(how\s*did\s*you\s*(hear|learn)|where\s*did\s*you\s*(hear|see)|referr(al|ed)\s*source)", q, re.IGNORECASE):
-            if choices:
-                c_match = _pick(["linkedin", "job board", "company website", "online", "internet"], choices)
-                if c_match:
-                    return c_match
-            return "LinkedIn"
+            return solve_how_did_you_hear(raw_question, choices, is_required=is_required)
 
         # ==============================================================
         # DETERMINISTIC REGEX MATRIX (Pure Code Logic — Zero LLMs)
@@ -2933,8 +3073,8 @@ class DeterministicEngine:
         if re.search(r"(proximity.*office|commutable\s*proximity|open\s*to\s*relocating|willing\s*to\s*relocate|relocat.*employment)", q, re.IGNORECASE):
             return solve_relocation_willingness(raw_question, choices)
 
-        # 4. (?i)(postal|zip) -> "20024"
-        if re.search(r"(postal|zip)", q, re.IGNORECASE):
+        # 4. (?i)(postal code|zip code|^zip$) -> "20024" (NEVER match company name 'Zip' in a sentence!)
+        if re.search(r"\b(?:postal\s*code|zip\s*code|zip\s*/\s*postal|postal)\b|^\s*zip\s*$", q, re.IGNORECASE):
             return "20024"
 
         # 5. (?i)(whatsapp|sms|text) -> Select "Yes"
@@ -2995,7 +3135,12 @@ class DeterministicEngine:
             if _q_negated:
                 return _no(choices)
             if choices:
-                sp = _pick(["f-1 visa opt", "f-1", "opt (usa)", "h-1b", "require/will require", "require lyft's sponsorship", "require", "yes"], choices)
+                # Guard: never select "Currently on H-1B" / "H-1B transfer only" for an F-1 OPT candidate
+                safe_choices = [
+                    c for c in choices
+                    if not re.search(r"currently\s+on\s+h-?1b|h-?1b\s+transfer\s+only|not\s+eligible", str(c), re.IGNORECASE)
+                ]
+                sp = _pick(["f-1 visa opt", "f-1", "opt (usa)", "require/will require", "require lyft's sponsorship", "require", "yes"], safe_choices)
                 if sp:
                     return sp
             return _yes(choices)
@@ -3008,7 +3153,11 @@ class DeterministicEngine:
                 return _no(choices)
             user_auth = comp.get("work_auth_status", getattr(config, "WORK_AUTH_STATUS", "Authorized / Require Sponsorship"))
             if choices:
-                sp = _pick([user_auth, "f-1 visa opt", "f-1 (opt/cpt)", "f-1 opt", "opt (usa)", "h-1b", "require/will require", "require lyft's sponsorship", "require sponsorship", "need sponsor", "requires visa sponsorship", "require", "authorized to work for any employer", "authorized to work", "yes"], choices)
+                safe_choices = [
+                    c for c in choices
+                    if not re.search(r"currently\s+on\s+h-?1b|h-?1b\s+transfer\s+only|not\s+eligible", str(c), re.IGNORECASE)
+                ]
+                sp = _pick([user_auth, "f-1 visa opt", "f-1 (opt/cpt)", "f-1 opt", "opt (usa)", "require/will require", "require lyft's sponsorship", "require sponsorship", "need sponsor", "requires visa sponsorship", "require", "authorized to work for any employer", "authorized to work", "yes"], safe_choices)
                 if sp:
                     return sp
             return _yes(choices)
@@ -3360,7 +3509,8 @@ class DeterministicEngine:
 
         # --- Work Authorization Expiration Date ---
         if re.search(r"(when\s*does.*(expire|expiration)|work\s*auth.*end\s*date|opt.*end\s*date)", q):
-            return "07/01/2027"
+            sc_exp = (profile.get("screening_canonical") or {}).get("authorization_expiration") or "07/08/2027"
+            return str(sc_exp)
 
         # --- Active H-1B / Prior H-1B Cap / Cap-Exempt ---
         if re.search(r"\bh-?1b\b|cap-?exempt", q) and not re.search(r"(will\s*you\s*require|future|sponsorship)", q):
@@ -3370,7 +3520,9 @@ class DeterministicEngine:
         if re.search(r"(notice\s*period|how\s*much\s*notice|availability\s*to\s*start)", q):
             start_ans = resolve_start_date(profile)
             if choices:
-                return _pick([start_ans, "1 month", "4 weeks", "2 weeks", "two weeks", "1-2 weeks", "immediately", "immediate", "less than a month"], choices) or choices[0]
+                return _pick(["1 month", "30 days", "4 weeks", start_ans, "2 weeks", "two weeks", "1-2 weeks", "immediately", "immediate", "less than a month"], choices) or choices[0]
+            if re.search(r"\b(?:notice\s*period|how\s*much\s*notice)\b", q):
+                return "1 month"
             return start_ans
 
         # --- Relocation, Commute & Work Arrangement ---
@@ -3865,10 +4017,39 @@ class GeminiSolver:
         except Exception as cw_err:
             logger.debug(f"closed_world_qa fallback error: {cw_err}")
 
+        # Final deterministic safety net: section-stripped canonical & record-derivation classifier
+        try:
+            from app.services.label_and_derivation import classify_canonical_question, format_unmapped_diagnostic_message
+            can_res = classify_canonical_question(
+                question,
+                choices=choices,
+                widget_type=field_type,
+                parent_question=parent_question,
+                parent_answer=parent_answer,
+            )
+            if can_res is not None and can_res.answer is not None and str(can_res.answer).strip() != "":
+                if isinstance(can_res.answer, list):
+                    return ", ".join(str(x) for x in can_res.answer)
+                return str(can_res.answer)
+        except Exception as can_err:
+            logger.debug(f"canonical classifier fallback error: {can_err}")
+            format_unmapped_diagnostic_message = None  # type: ignore
+
         # Standing rule (Nov 25): Non-required fields that the bot does not know -> SKIP (leave blank, do not halt).
         if not is_required:
             logger.info(f"Skipping optional unknown field (no *): '{question[:60]}'")
             return ""
+
+        if format_unmapped_diagnostic_message is not None:
+            diag_msg, diag = format_unmapped_diagnostic_message(question, choices=choices, widget_type=field_type)
+            raise FormHaltException(
+                "UNMAPPED_SCREENING_QUESTION",
+                diag_msg,
+                question=question,
+                choices=choices,
+                root_cause_class=diag.get("root_cause_class", "unmapped_screening_question"),
+                diagnostics=diag,
+            )
 
         raise FormHaltException(
             "UNMAPPED_SCREENING_QUESTION",
@@ -4154,40 +4335,111 @@ class DynamicResumeEngine:
 # ============================================================================
 # Resume Uploader
 # ============================================================================
-async def _verify_resume_in_dom(target: Union[Page, Frame, FrameLocator], resume_path: str) -> bool:
-    """Rule 15: Read back uploaded filename from DOM to verify resume upload."""
+async def _collect_upload_dom_evidence(target: Union[Page, Frame, FrameLocator], resume_path: str) -> Dict[str, Any]:
+    """Collect structured DOM evidence about file inputs, rendered upload chips, and loading state."""
+    base_name = os.path.basename(resume_path).lower()
+    clean_name = re.sub(r'[^a-zA-Z0-9]', '', base_name.replace(".pdf", ""))
     try:
-        base_name = os.path.basename(resume_path).lower()
-        clean_name = re.sub(r'[^a-zA-Z0-9]', '', base_name.replace(".pdf", ""))
+        ev = await target.evaluate(
+            """([cleanName, baseName]) => {
+                const fileInputs = Array.from(document.querySelectorAll('input[type="file"]')).map((el, idx) => {
+                    const cont = el.closest('.ashby-application-form-field-entry, .field, .application-question, fieldset, [class*="upload" i], [class*="dropzone" i]') || el.parentElement;
+                    const contText = cont ? (cont.innerText || '').replace(/\\s+/g, ' ').trim().slice(0, 180) : '';
+                    return {
+                        index: idx,
+                        id: el.id || '',
+                        name: el.name || '',
+                        files_length: el.files ? el.files.length : 0,
+                        first_file: (el.files && el.files[0]) ? {name: el.files[0].name, size: el.files[0].size} : null,
+                        value: (el.value || '').slice(0, 120),
+                        is_autofill_zone: /autofill\\s+from\\s+resume/i.test(contText),
+                        container_text: contText,
+                    };
+                });
+                const chipSelectors = '[class*="file" i], [class*="chip" i], [class*="badge" i], [class*="upload" i], [class*="resume" i], [data-qa*="resume" i], [data-qa*="file" i], .filename, [data-file-name], .ashby-application-form-field-entry';
+                const chipMatches = [];
+                document.querySelectorAll(chipSelectors).forEach(el => {
+                    const txt = (el.innerText || '').replace(/\\s+/g, ' ').trim();
+                    if (!txt || txt.length > 260) return;
+                    if (/autofill\\s+from\\s+resume/i.test(txt) && !/\\.(pdf|docx?)\\b/i.test(txt)) return;
+                    const normTxt = txt.toLowerCase().replace(/[^a-z0-9]/g, '');
+                    if (/\\.(pdf|docx?)\\b/i.test(txt) || (cleanName && normTxt.includes(cleanName))) {
+                        const hasReplace = Array.from(el.querySelectorAll('button, [role="button"]')).some(b => /\\b(replace|remove|delete|clear)\\b/i.test((b.innerText || b.getAttribute('aria-label') || '')));
+                        chipMatches.push({text: txt.slice(0, 180), has_replace_or_remove: hasReplace});
+                    }
+                });
+                const bodyText = (document.body ? document.body.innerText : '').slice(0, 600);
+                const hasFetchingSpinner = /fetching\\s+application\\s+form|loading\\s+application/i.test(bodyText);
+                return {
+                    url: window.location ? window.location.href : '',
+                    file_input_count: fileInputs.length,
+                    file_inputs: fileInputs,
+                    chip_matches: chipMatches.slice(0, 10),
+                    has_fetching_spinner: hasFetchingSpinner,
+                };
+            }""",
+            [clean_name, base_name],
+        )
+        return ev if isinstance(ev, dict) else {}
+    except Exception as e:
+        return {"eval_error": str(e)}
 
-        # Check input.files
-        file_inputs = target.locator('input[type="file"]')
-        cnt = await file_inputs.count()
-        for i in range(cnt):
-            inp = file_inputs.nth(i)
-            f_name = await inp.evaluate("el => el.files && el.files.length > 0 ? el.files[0].name : ''")
-            if f_name and (clean_name in re.sub(r'[^a-zA-Z0-9]', '', f_name.lower()) or ".pdf" in f_name.lower()):
-                return True
 
-        # Check DOM chips, badges, filenames
-        chips = target.locator('[class*="file" i], [class*="chip" i], [class*="badge" i], [class*="upload" i], [class*="resume" i], [data-qa*="resume" i], [data-qa*="file" i], .filename, [data-file-name]')
-        c_cnt = await chips.count()
-        for i in range(min(c_cnt, 15)):
-            txt = (await chips.nth(i).text_content() or "").lower()
-            if ".pdf" in txt or clean_name in re.sub(r'[^a-zA-Z0-9]', '', txt):
-                return True
+async def _verify_resume_in_dom_with_evidence(target: Union[Page, Frame, FrameLocator], resume_path: str) -> Tuple[bool, Dict[str, Any]]:
+    """
+    Unified portal-aware upload verification (Greenhouse, Ashby, Lever):
+    Accepts BOTH non-empty input.files[0] AND rendered DOM upload chips (filename/size/Replace-or-Remove UI,
+    which is Ashby's real uploaded state after it clears the underlying <input type="file">).
+    Returns (verified: bool, dom_evidence: dict).
+    """
+    base_name = os.path.basename(resume_path).lower()
+    clean_name = re.sub(r'[^a-zA-Z0-9]', '', base_name.replace(".pdf", ""))
+    ev = await _collect_upload_dom_evidence(target, resume_path)
+    try:
+        # 1. Check file inputs (excluding pure autofill-from-resume if submission input exists)
+        for fi in (ev.get("file_inputs") or []):
+            ff = fi.get("first_file")
+            if ff and ff.get("name"):
+                fn = str(ff["name"]).lower()
+                if (clean_name in re.sub(r'[^a-zA-Z0-9]', '', fn) or ".pdf" in fn) and (ff.get("size", 1) > 0):
+                    return True, ev
+        # 2. Check rendered DOM chips / filenames / Replace-or-Remove state (Ashby, Lever, Greenhouse)
+        for cm in (ev.get("chip_matches") or []):
+            txt = str(cm.get("text") or "").lower()
+            if ".pdf" in txt or (clean_name and clean_name in re.sub(r'[^a-zA-Z0-9]', '', txt)):
+                return True, ev
     except Exception as e:
         logger.debug(f"Resume DOM verification re-read error: {e}")
-    return False
+    return False, ev
+
+
+async def _verify_resume_in_dom(target: Union[Page, Frame, FrameLocator], resume_path: str) -> bool:
+    """Backwards-compatible bool wrapper around `_verify_resume_in_dom_with_evidence`."""
+    ok, _ = await _verify_resume_in_dom_with_evidence(target, resume_path)
+    return ok
 
 
 async def upload_resume(target: Union[Page, Frame, FrameLocator]) -> bool:
     """
-    Attach resume to all relevant resume file inputs (including Ashby #_systemfield_resume and parser dropzones).
-    Rule 15: Reads back uploaded filename from DOM to affirmatively verify upload.
-    Retries once on verification failure; halts with UPLOAD_UNVERIFIED on second failure.
+    Attach resume to the real submission resume file input (skipping Ashby 'Autofill from resume'
+    parser dropzones when a dedicated submission resume input exists).
+    Polls briefly for portal-rendered upload chips (Ashby clears input.files[0] and renders a chip),
+    retries ONCE on failure, and only then halts with UPLOAD_UNVERIFIED + structured DOM evidence.
     """
     resume_path = config.resolve_resume_path()
+
+    async def _poll_verify(max_wait_sec: float = 3.2, step_sec: float = 0.4) -> Tuple[bool, Dict[str, Any]]:
+        elapsed = 0.0
+        last_ev: Dict[str, Any] = {}
+        while True:
+            ok, ev = await _verify_resume_in_dom_with_evidence(target, resume_path)
+            last_ev = ev
+            if ok:
+                return True, ev
+            if elapsed >= max_wait_sec:
+                return False, last_ev
+            await asyncio.sleep(step_sec)
+            elapsed += step_sec
 
     async def _attempt_set_files() -> bool:
         explicit_selectors = [
@@ -4200,12 +4452,22 @@ async def upload_resume(target: Union[Page, Frame, FrameLocator]) -> bool:
         ]
         for sel in explicit_selectors:
             try:
-                loc = target.locator(sel).first
-                if await loc.count() > 0:
+                locs = target.locator(sel)
+                cnt = await locs.count()
+                for idx in range(cnt):
+                    loc = locs.nth(idx)
+                    is_autofill = await loc.evaluate(
+                        """el => {
+                            const c = el.closest('.ashby-application-form-field-entry, [class*="autofill" i], [class*="upload" i], div');
+                            return Boolean(c && /autofill\\s+from\\s+resume/i.test(c.innerText || ''));
+                        }"""
+                    )
+                    if is_autofill and cnt > 1:
+                        continue
                     with _pause_watchdog("resume_upload"):
                         await loc.set_input_files(resume_path, timeout=5000)
                     _record_activity("upload: resume")
-                    logger.info(f"Resume attached to explicit selector '{sel}': {resume_path}")
+                    logger.info(f"Resume attached to explicit selector '{sel}' (#{idx}): {resume_path}")
                     await asyncio.sleep(0.5)
                     return True
             except Exception as e:
@@ -4213,12 +4475,34 @@ async def upload_resume(target: Union[Page, Frame, FrameLocator]) -> bool:
 
         file_inputs = target.locator('input[type="file"]')
         count = await file_inputs.count()
+        # Prefer non-autofill, non-cover-letter, non-transcript file inputs first
+        ordered_indices = []
+        fallback_indices = []
         for i in range(count):
             try:
                 inp = file_inputs.nth(i)
-                attrs = ((await inp.get_attribute("id") or "") + " " + (await inp.get_attribute("name") or "")).lower()
-                if any(k in attrs for k in ["cover", "transcript"]):
+                info = await inp.evaluate(
+                    """el => {
+                        const attrs = ((el.id || '') + ' ' + (el.name || '')).toLowerCase();
+                        const c = el.closest('.ashby-application-form-field-entry, .field, .application-question, fieldset, div');
+                        const txt = (c ? c.innerText : '').toLowerCase();
+                        return {attrs, txt};
+                    }"""
+                )
+                attrs = info.get("attrs", "")
+                txt = info.get("txt", "")
+                if any(k in attrs for k in ["cover", "transcript"]) or ("cover letter" in txt and "resume" not in txt):
                     continue
+                if "autofill from resume" in txt:
+                    fallback_indices.append(i)
+                else:
+                    ordered_indices.append(i)
+            except Exception:
+                ordered_indices.append(i)
+
+        for i in ordered_indices + fallback_indices:
+            try:
+                inp = file_inputs.nth(i)
                 with _pause_watchdog("resume_upload"):
                     await inp.set_input_files(resume_path, timeout=5000)
                 _record_activity("upload: resume")
@@ -4229,29 +4513,19 @@ async def upload_resume(target: Union[Page, Frame, FrameLocator]) -> bool:
                 logger.debug(f"Error setting file on input #{i}: {e}")
         return False
 
-    # Attempt 1
-    attached = await _attempt_set_files()
-    verified = await _verify_resume_in_dom(target, resume_path)
+    # Attempt 1 + brief poll for portal chip rendering
+    await _attempt_set_files()
+    verified, dom_ev = await _poll_verify(max_wait_sec=3.2, step_sec=0.4)
     if verified:
         return True
 
-    # Retry ONCE
-    logger.warning("Resume upload not verified in DOM on pass 1. Retrying once...")
-    await asyncio.sleep(0.5)
-    attached = await _attempt_set_files()
-    verified = await _verify_resume_in_dom(target, resume_path)
+    # Retry ONCE (wait slightly longer if SPA spinner was visible)
+    logger.warning(f"Resume upload not verified in DOM on pass 1 (file_inputs={dom_ev.get('file_input_count')}, spinner={dom_ev.get('has_fetching_spinner')}). Retrying once...")
+    await asyncio.sleep(1.5 if dom_ev.get("has_fetching_spinner") else 0.6)
+    await _attempt_set_files()
+    verified, dom_ev = await _poll_verify(max_wait_sec=3.2, step_sec=0.4)
     if verified:
         return True
-
-    # If file was attached to input element, return True if input has files
-    try:
-        f_inps = target.locator('input[type="file"]')
-        for i in range(await f_inps.count()):
-            c = await f_inps.nth(i).evaluate("el => el.files ? el.files.length : 0")
-            if c > 0:
-                return True
-    except Exception:
-        pass
 
     ss_dir = os.path.expanduser("~/Desktop/screenshots")
     os.makedirs(ss_dir, exist_ok=True)
@@ -4264,7 +4538,32 @@ async def upload_resume(target: Union[Page, Frame, FrameLocator]) -> bool:
             await target.page.screenshot(path=ss_path)
     except Exception:
         ss_path = None
-    raise FormHaltException("UPLOAD_UNVERIFIED", f"Resume upload unverified in DOM for {resume_path}", screenshot_path=ss_path)
+
+    try:
+        from app.services.form_engine import record_production_halt
+        record_production_halt(
+            company="",
+            title="",
+            url=str(dom_ev.get("url") or ""),
+            ats="auto",
+            halt_code="UPLOAD_UNVERIFIED",
+            message=f"Resume upload unverified in DOM for {resume_path}",
+            screenshot_path=ss_path,
+            root_cause_class="ashby_form_spinner_race" if dom_ev.get("has_fetching_spinner") else "upload_verification_failure",
+            dom_evidence=dom_ev,
+        )
+    except Exception:
+        pass
+
+    raise FormHaltException(
+        "UPLOAD_UNVERIFIED",
+        f"Resume upload unverified in DOM for {resume_path}. DOM evidence: "
+        f"file_inputs={dom_ev.get('file_input_count', 0)}, chips={len(dom_ev.get('chip_matches') or [])}, "
+        f"fetching_spinner={dom_ev.get('has_fetching_spinner', False)}",
+        screenshot_path=ss_path,
+        root_cause_class="ashby_form_spinner_race" if dom_ev.get("has_fetching_spinner") else "upload_verification_failure",
+        diagnostics=dom_ev,
+    )
 
 
 # ============================================================================
@@ -4611,11 +4910,19 @@ class SafetyAuditor:
                         clean_opts = [o for o in opts if o and not any(p in o.lower() for p in ["select...", "select ...", "choose", "--", "please select"])]
                         if clean_opts:
                             s_name = await s.evaluate('el => (el.name || "") + " " + (el.id || "")')
-                            if any(k in s_name.lower() for k in ["location", "city", "country", "state", "office"]):
+                            s_lbl = await s.evaluate('''el => {
+                                const lf = el.id ? document.querySelector(`label[for="${CSS.escape(el.id)}"]`) : null;
+                                if (lf && lf.innerText.trim()) return lf.innerText.trim();
+                                const p = el.closest(".field, .application-question, fieldset");
+                                const l = p ? p.querySelector("label, legend") : null;
+                                return l ? l.innerText.trim() : (el.name || el.id || "");
+                            }''')
+                            if any(k in (s_name + " " + s_lbl).lower() for k in ["location", "city", "country", "state", "office"]):
                                 best = DeterministicEngine.pick_best_location_choice(clean_opts)
                             else:
-                                best = clean_opts[0]
-                            if best:
+                                # NEVER blindly pick clean_opts[0] (corrupts EEO/screening selects!) — solve canonically
+                                best = DeterministicEngine.solve(s_lbl or s_name, clean_opts, is_required=False)
+                            if best and best in clean_opts:
                                 await s.select_option(label=best)
                                 report["corrections"].append(f"Placeholder select '{s_name.strip()}' resolved to '{best}'")
                                 logger.info(f"[SAFETY RESOLVED] Placeholder select '{s_name.strip()}' resolved to '{best}'")
@@ -5291,7 +5598,7 @@ class HybridATSFormFiller:
         await self._safe_fill(t, '#preferred_name, input[name="preferred_name"]', pi.get("preferred_name", "Siddhesh"))
         await self._safe_fill(t, '#email, input[name="email"], input[type="email"]', pi.get("email", ""))
 
-        # Phone country calling code (Greenhouse dropdown)
+        # Phone country calling code (Greenhouse native select OR Remix React-Select #country)
         cc_loc = t.locator('#job_application_phone_country_code, select[name*="country_code" i], select[id*="country_code" i], select[name*="phone_country" i]').first
         if await cc_loc.count() > 0:
             try:
@@ -5304,12 +5611,25 @@ class HybridATSFormFiller:
                         break
             except Exception as e:
                 logger.debug(f"Greenhouse phone country code error: {e}")
+        else:
+            # Greenhouse Remix React-Select phone country (#country)
+            cc_react = t.locator('.select__container:has([id="country"]), .select-shell:has([id="country"])').first
+            if await cc_react.count() > 0:
+                try:
+                    sv = cc_react.locator('.select__single-value').first
+                    cur_cc = (await sv.text_content() or "").strip().lower() if await sv.count() > 0 else ""
+                    if "united states" not in cur_cc and "+1" not in cur_cc:
+                        cc_inp = cc_react.locator('input#country, input.select__input').first
+                        if await cc_inp.count() > 0:
+                            await ComboboxHandler.type_and_select(t, cc_inp, "United States", "United States +1")
+                except Exception as e:
+                    logger.debug(f"Greenhouse Remix phone country error: {e}")
 
         phone_val = pi.get("phone", "(445) 208-2299")
         await self._safe_fill(t, '#phone, input[name="phone"], input[type="tel"], input[name*="phone" i], input[id*="phone" i], input[autocomplete="tel"], input[placeholder*="phone" i]', phone_val)
 
-        # Location combobox (Greenhouse candidate location)
-        loc_container = t.locator('#candidate-location, .select__container:has-text("Candidate Location"), .field:has-text("Candidate Location")').first
+        # Location combobox (Greenhouse candidate location — FIXED inverted branch!)
+        loc_container = t.locator('#candidate-location, .select__container:has-text("Candidate Location"), .select-shell:has-text("Candidate Location"), .field:has-text("Candidate Location")').first
         loc_already_filled = False
         if await loc_container.count() > 0:
             sv = loc_container.locator('.select__single-value, [class*="singleValue"]')
@@ -5317,7 +5637,7 @@ class HybridATSFormFiller:
                 loc_already_filled = True
 
         if not loc_already_filled:
-            loc_inp = t.locator('input#candidate-location, #candidate-location input, .select__container:has-text("Candidate Location") input, #candidate-location .select__input input').first
+            loc_inp = t.locator('input#candidate-location, #candidate-location input, .select__container:has-text("Candidate Location") input, .select-shell:has-text("Candidate Location") input, #candidate-location .select__input input').first
             if await loc_inp.count() == 0 and await t.locator('#candidate-location').count() > 0:
                 loc_inp = t.locator('#candidate-location').first
 
@@ -5328,22 +5648,25 @@ class HybridATSFormFiller:
                         t, loc_inp, "Washington",
                         "Washington, District of Columbia, United States",
                     )
-        else:
-            for c in await t.locator('.select__container').all():
-                lbl_el = c.locator('label, legend, .label').first
-                if await lbl_el.count() > 0:
-                    try:
-                        c_lbl = (await lbl_el.text_content(timeout=1000) or "").replace("*", "").strip().lower()
-                    except Exception:
-                        continue
-                    if c_lbl in ["location", "candidate location"]:
-                        inp = c.locator("input").first
-                        if await inp.count() > 0:
-                            await ComboboxHandler.type_and_select(
-                                t, inp, "Washington",
-                                "Washington, District of Columbia, United States",
-                            )
-                            break
+            else:
+                for c in await t.locator('.select__container, .select-shell').all():
+                    lbl_el = c.locator('label, legend, .label').first
+                    if await lbl_el.count() > 0:
+                        try:
+                            c_lbl = (await lbl_el.text_content(timeout=1000) or "").replace("*", "").replace("✱", "").strip().lower()
+                        except Exception:
+                            continue
+                        if c_lbl in ["location", "candidate location", "location (city)"]:
+                            sv = c.locator('.select__single-value, [class*="singleValue"]').first
+                            if await sv.count() > 0 and (await sv.text_content() or "").strip():
+                                break
+                            inp = c.locator("input").first
+                            if await inp.count() > 0:
+                                await ComboboxHandler.type_and_select(
+                                    t, inp, "Washington",
+                                    "Washington, District of Columbia, United States",
+                                )
+                                break
 
         # LinkedIn / GitHub
         await self._safe_fill(t, 'input[id*="linkedin" i], input[name*="linkedin" i]', pi.get("linkedin_url", ""))
@@ -5403,12 +5726,22 @@ class HybridATSFormFiller:
     async def _gh_month_select(self, t, identifier: str, month: str):
         if not month:
             return
-        # Scope strictly to the target container by id so experience months never overwrite education months
-        cont = t.locator(f'#{identifier}').locator('xpath=ancestor::*[contains(@class, "select__container")][1]').first
+        # Scope strictly to the target container by [id="..."] (numeric-ID safe)
+        cont = t.locator(f'[id="{identifier}"]').locator('xpath=ancestor::*[contains(@class, "select__container") or contains(@class, "select-shell")][1]').first
         if await cont.count() == 0:
-            cont = t.locator(f'.select__container:has([id="{identifier}"])').first
+            cont = t.locator(f'.select__container:has([id="{identifier}"]), .select-shell:has([id="{identifier}"])').first
         if await cont.count() == 0:
             return
+
+        # Match full month ("January"), 3-letter abbreviation ("Jan"), or numeric ("01"/"1")
+        try:
+            from app.services.label_and_derivation import _parse_month_num, _month_full, _month_abbr
+            m_num = _parse_month_num(month)
+            m_full = _month_full(month)
+            m_abbr = _month_abbr(month)
+            month_re = re.compile(rf'^(?:{re.escape(m_full)}|{re.escape(m_abbr)}|0?{m_num})\b', re.IGNORECASE)
+        except Exception:
+            month_re = re.compile(rf'^{re.escape(month[:3])}', re.IGNORECASE)
 
         ctrl = cont.locator('.select__control').first
         if await ctrl.count() > 0:
@@ -5416,9 +5749,9 @@ class HybridATSFormFiller:
             await ctrl.click(force=True)
             await asyncio.sleep(0.3)
             # Search option inside container first, then page portal menu
-            opt = cont.locator('.select__option').filter(has_text=re.compile(rf'^{month}', re.IGNORECASE)).first
+            opt = cont.locator('.select__option').filter(has_text=month_re).first
             if await opt.count() == 0:
-                opt = t.locator('.select__option:visible').filter(has_text=re.compile(rf'^{month}', re.IGNORECASE)).first
+                opt = t.locator('.select__option:visible').filter(has_text=month_re).first
             if await opt.count() > 0:
                 await opt.click(force=True)
                 await asyncio.sleep(0.2)
@@ -5464,10 +5797,19 @@ class HybridATSFormFiller:
             await self._gh_month_select(t, f"end-month--{idx}", end_month)
 
             # Education Start & End Year inputs with strict read-back verification (R5)
-            for y_label, y_sel, y_val in [
-                (f"Education {idx+1} Start Year", f'#start-year--{idx}, input[id*="education"][id*="start"][id*="year"], input[name*="education"][name*="start_year"]', start_year),
-                (f"Education {idx+1} End Year", f'#end-year--{idx}, input[id*="education"][id*="end"][id*="year"], input[name*="education"][name*="end_year"]', end_year),
-            ]:
+            # Only use generic fallback selectors on idx == 0 so idx == 1 never overwrites idx == 0!
+            y_pairs = (
+                [
+                    (f"Education {idx+1} Start Year", f'[id="start-year--{idx}"], input[id*="education"][id*="start"][id*="year"], input[name*="education"][name*="start_year"]', start_year),
+                    (f"Education {idx+1} End Year", f'[id="end-year--{idx}"], input[id*="education"][id*="end"][id*="year"], input[name*="education"][name*="end_year"]', end_year),
+                ]
+                if idx == 0
+                else [
+                    (f"Education {idx+1} Start Year", f'[id="start-year--{idx}"]', start_year),
+                    (f"Education {idx+1} End Year", f'[id="end-year--{idx}"]', end_year),
+                ]
+            )
+            for y_label, y_sel, y_val in y_pairs:
                 y_inp = t.locator(y_sel).first
                 if await y_inp.count() > 0 and y_val:
                     await y_inp.scroll_into_view_if_needed()
@@ -5500,13 +5842,18 @@ class HybridATSFormFiller:
             await ComboboxHandler.type_and_select(t, inp, search, exact)
 
     async def _gh_react_selects(self, t):
-        """Scan ALL React-Select containers and fill unfilled ones (multi-pass for dynamic options)."""
+        """Scan ALL React-Select containers (.select-shell & .select__container, single & multi-select incl. [] suffixed)."""
         for pass_idx in range(3):
-            containers = await t.locator('.select__container').all()
+            # Prefer outer .select-shell (which owns the sibling <label>) over inner .select__container
+            containers = await t.locator('.select-shell, .select__container:not(.select-shell .select__container)').all()
             filled_any = False
             for c in containers:
                 try:
                     lbl_el = c.locator('label, legend, .label').first
+                    if await lbl_el.count() == 0:
+                        anc = c.locator('xpath=ancestor::*[contains(@class, "select-shell") or contains(@class, "field")][1]').first
+                        if await anc.count() > 0:
+                            lbl_el = anc.locator('label, legend, .label').first
                     if await lbl_el.count() == 0:
                         continue
                     raw_label = (await lbl_el.text_content() or "").strip()
@@ -5526,17 +5873,28 @@ class HybridATSFormFiller:
                         except Exception:
                             pass
 
-                    # Append subtext/description if present in field container
+                    # Append subtext/description ONLY from immediate field ancestor ([1]) and NEVER append privacy/section footers!
                     try:
-                        parent_field = c.locator('xpath=ancestor::*[contains(@class, "field-wrapper") or contains(@class, "field") or contains(@class, "question")]').first
+                        parent_field = c.locator('xpath=ancestor::*[contains(@class, "field-wrapper") or contains(@class, "field") or contains(@class, "question")][1]').first
                         if await parent_field.count() > 0:
                             desc_el = parent_field.locator('.question-description, [id*="description"], .body__secondary, [class*="description"]').first
                             if await desc_el.count() > 0:
                                 desc_txt = (await desc_el.text_content() or "").strip()
-                                if desc_txt and desc_txt not in label:
+                                if (
+                                    desc_txt
+                                    and desc_txt not in label
+                                    and not re.search(r"^(?:privacy\s+policy|privacy\s+notice|equal\s+employment|eeo|voluntary\s+self-?identification)\b", desc_txt, re.IGNORECASE)
+                                ):
                                     label = f"{label} — {desc_txt}"
                     except Exception:
                         pass
+
+                    # Detect multi-select React-Select (incl. [] suffixed hidden/input names)
+                    is_multi_rs = await c.evaluate('''el => {
+                        if (el.querySelector('[class*="is-multi"], [aria-multiselectable="true"]')) return true;
+                        if (el.querySelector('input[name$="[]"]')) return true;
+                        return false;
+                    }''')
 
                     # Skip date months and main location (handled in dedicated adapters)
                     skip_keys = ["candidate location", "start date month", "end date month"]
@@ -5571,6 +5929,49 @@ class HybridATSFormFiller:
                     if count > 0:
                         raw_choices = await options.all_text_contents()
                         choices = [ch.strip() for ch in raw_choices if ch.strip()]
+
+                        # Multi-select React-Select support (select ALL matching choices, e.g. US offices)
+                        if is_multi_rs:
+                            multi_picks = None
+                            try:
+                                from app.services.label_and_derivation import classify_canonical_question
+                                c_res = classify_canonical_question(label, choices=choices, widget_type="multi_select")
+                                if c_res and isinstance(c_res.answer, list) and c_res.answer:
+                                    multi_picks = c_res.answer
+                            except Exception:
+                                pass
+                            if multi_picks is None and re.search(r"\b(?:office|location|hub)\b", label, re.IGNORECASE):
+                                multi_picks = solve_office_preference_multi(label, choices)
+                            if multi_picks:
+                                picked_any = False
+                                for mp in multi_picks:
+                                    # Re-open menu if closed after previous chip click
+                                    cur_opts = c.locator('.select__menu .select__option')
+                                    if await cur_opts.count() == 0:
+                                        cur_opts = t.locator('.select__menu:visible .select__option')
+                                    if await cur_opts.count() == 0:
+                                        await ctrl.click()
+                                        await asyncio.sleep(0.3)
+                                        cur_opts = c.locator('.select__menu .select__option')
+                                        if await cur_opts.count() == 0:
+                                            cur_opts = t.locator('.select__menu:visible .select__option')
+                                    cur_texts = [x.strip() for x in await cur_opts.all_text_contents() if x.strip()]
+                                    if cur_texts:
+                                        sc_m = [(score_option_match(mp, ot), i, ot) for i, ot in enumerate(cur_texts)]
+                                        sc_m.sort(key=lambda x: x[0], reverse=True)
+                                        if sc_m[0][0] >= 0.60:
+                                            await cur_opts.nth(sc_m[0][1]).click(force=True)
+                                            await asyncio.sleep(0.25)
+                                            picked_any = True
+                                if picked_any:
+                                    await self._press_escape(t)
+                                    logger.info(f"GH Multi-Select [{label[:40]}] → {multi_picks}")
+                                    self._fields_filled_this_pass += 1
+                                    self.populated_fields.append({"portal": "Greenhouse", "type": "multi_select", "label": label, "value": ", ".join(multi_picks)})
+                                    self._record_answered(label, ", ".join(multi_picks))
+                                    filled_any = True
+                                    continue
+
                         # 1. Deterministic Matrix first (respecting is_required & parent context)
                         answer = DeterministicEngine.solve(
                             label,
@@ -5848,21 +6249,45 @@ class HybridATSFormFiller:
     # ==================================================================
     # ASHBY
     # ==================================================================
+    async def _wait_for_ashby_form_ready(self, target, timeout_sec: float = 15.0):
+        """Wait for Ashby SPA 'Fetching application form' spinner to clear and form inputs to mount."""
+        deadline = time.monotonic() + timeout_sec
+        while time.monotonic() < deadline:
+            try:
+                state = await target.evaluate(
+                    """() => {
+                        const body = (document.body ? document.body.innerText : '');
+                        const fetching = /fetching\\s+application\\s+form|loading\\s+application/i.test(body);
+                        const hasInputs = document.querySelectorAll('input[type="file"], input[name*="_systemfield"], .ashby-application-form-field-entry input').length > 0;
+                        return {fetching, hasInputs};
+                    }"""
+                )
+                if state.get("hasInputs") and not state.get("fetching"):
+                    return True
+            except Exception:
+                pass
+            await asyncio.sleep(0.5)
+        return False
+
     async def _fill_ashby(self, target):
         """Ashby-specific: strict execution order to preserve toggle state."""
         logger.info("=== Ashby Adapter ===")
         # If on Ashby job overview page, navigate to /application or click Apply
+        await self._wait_for_ashby_form_ready(target, timeout_sec=5.0)
         if await target.locator('input[type="file"], input[name*="_systemfield"]').count() == 0:
             apply_btn = target.locator('a:text-is("Apply 1-Click"), a:text-is("Apply for this Job"), button:text-is("Apply for this Job"), a[href*="/application"]').first
             if await apply_btn.count() > 0 and await apply_btn.is_visible():
                 logger.info("Clicking Ashby 'Apply' button...")
                 await apply_btn.click()
-                await asyncio.sleep(2.0)
+                await self._wait_for_ashby_form_ready(target, timeout_sec=15.0)
             elif hasattr(target, "url") and "/application" not in target.url:
                 apply_url = target.url.rstrip("/") + "/application"
                 logger.info(f"Navigating to Ashby application URL: {apply_url}")
                 await target.goto(apply_url, wait_until="domcontentloaded")
-                await asyncio.sleep(2.0)
+                await self._wait_for_ashby_form_ready(target, timeout_sec=15.0)
+            else:
+                # Already on /application — wait for SPA "Fetching application form" spinner to finish!
+                await self._wait_for_ashby_form_ready(target, timeout_sec=15.0)
 
         # Order matters: toggles LAST because clicking inputs/radios can untoggle them
 
@@ -6241,7 +6666,7 @@ class HybridATSFormFiller:
 
     async def _ashby_text_inputs(self, t):
         pi = self.pi
-        inputs = await t.locator('input[type="text"], input[type="email"], input[type="tel"], input[type="url"], input[type="date"], input:not([type]), textarea').all()
+        inputs = await t.locator('input[type="text"], input[type="email"], input[type="tel"], input[type="url"], input[type="date"], input[type="number"], input:not([type]), textarea').all()
         for inp in inputs:
             try:
                 iid = (await inp.get_attribute("id") or "").lower()
@@ -6273,6 +6698,7 @@ class HybridATSFormFiller:
                 ans = None
 
                 inp_tag = await inp.evaluate("el => el.tagName.toLowerCase()")
+                inp_type = (await inp.get_attribute("type") or "").lower()
                 is_req = await inp.evaluate('''el => {
                     let reqAttr = el.required || el.getAttribute("aria-required") === "true";
                     let p = el.closest(".field, .field-wrapper, .application-question, [class*='Field'], [class*='field']");
@@ -6280,11 +6706,21 @@ class HybridATSFormFiller:
                     if (p) {
                         if (p.classList.contains("required") || p.hasAttribute("required")) hasStar = true;
                         if (p.querySelector(".required, [required], [class*='required'], [class*='asterisk']")) hasStar = true;
-                        let text = p.innerText || "";
-                        if (text.includes("*") || text.includes("✱") || text.toLowerCase().includes("required")) hasStar = true;
+                        let lblEl = p.querySelector("label, legend, [class*='title']");
+                        let text = lblEl ? (lblEl.innerText || "") : (p.innerText || "").split("\\n")[0];
+                        if (text.includes("*") || text.includes("✱") || /\\(required\\)/i.test(text)) hasStar = true;
                     }
                     return Boolean(reqAttr || hasStar);
                 }''')
+
+                # Optional Additional Information / Anything else -> leave blank cleanly, never ESSAY_HALT
+                try:
+                    from app.services.grounded_essay import is_anything_else_question
+                    if not is_req and is_anything_else_question(label):
+                        logger.info(f"Ashby Input [{label[:35]}] → Skipped (Optional Additional Info)")
+                        continue
+                except Exception:
+                    pass
 
                 # Conditional follow-up check (stateless + parent-question context)
                 is_conditional = is_conditional_followup_question(
@@ -6335,14 +6771,23 @@ class HybridATSFormFiller:
                     ans = self._solve_field(label, None, "textarea" if inp_tag == "textarea" else "text", is_required=is_req)
 
                 if ans and (str(ans) != "N/A" or is_req):
+                    if inp_type == "number":
+                        # Strip currency/text formatting for numeric inputs
+                        num_m = re.search(r"\d+(?:\.\d+)?", str(ans).replace(",", ""))
+                        if num_m:
+                            ans = num_m.group(0)
                     await self._human_fill(inp, str(ans))
                     logger.info(f"Ashby Input [{label[:35]}] → {str(ans)[:50]}")
                     self._fields_filled_this_pass += 1
-                    self.populated_fields.append({"portal": "Ashby", "type": inp_tag, "label": label, "value": str(ans)})
+                    self.populated_fields.append({"portal": "Ashby", "type": inp_type or inp_tag, "label": label, "value": str(ans)})
                     self._record_answered(label, str(ans))
-                    if "ashby-application-form-input-date" in str(await inp.get_attribute("class") or "") or inp_tag == "date":
+                    # Always dismiss calendar popovers on date fields (fixes inp_tag=='date' bug!)
+                    inp_cls = str(await inp.get_attribute("class") or "").lower()
+                    inp_ph = str(await inp.get_attribute("placeholder") or "").lower()
+                    if inp_type == "date" or "date" in inp_cls or "yyyy" in inp_ph or re.search(r"\b(?:start\s+date|earliest.*start)\b", q):
                         try:
                             await inp.press("Escape")
+                            await inp.evaluate("el => el.blur()")
                         except Exception:
                             pass
                     await asyncio.sleep(FIELD_FILL_GAP_MS / 1000.0)
@@ -6771,9 +7216,14 @@ class HybridATSFormFiller:
         phone_filled = await self._force_fill(target, 'input[name="phone"]', phone_val)
         if not phone_filled:
             await self._safe_fill(target, 'input[type="tel"], input[autocomplete="tel"], input[name*="phone" i], input[id*="phone" i], input[placeholder*="phone" i]', phone_val)
+        lever_loc_committed = False
         try:
             from app.services.form_engine import commit_lever_location_autocomplete
-            await commit_lever_location_autocomplete(target, pi.get("location", "Washington, District of Columbia, United States"))
+            lever_loc_committed, _loc_val = await commit_lever_location_autocomplete(target, pi.get("location", "Washington, District of Columbia, United States"))
+            if not lever_loc_committed:
+                await asyncio.sleep(0.5)
+                lever_loc_committed, _loc_val = await commit_lever_location_autocomplete(target, "Washington, DC")
+            logger.info(f"Lever location autocomplete commit={lever_loc_committed} val='{_loc_val}'")
         except Exception as _loc_err:
             logger.debug(f"Lever location autocomplete commit notice: {_loc_err}")
         await self._force_fill(target, 'input[name="org"]', exp.get("company", "One Tech IT Solutions LLC"))
@@ -6790,12 +7240,12 @@ class HybridATSFormFiller:
         await self._safe_fill(target, 'input[name*="degree" i], input[id*="degree" i]', degree)
         await self._safe_fill(target, 'input[name*="major" i], input[id*="major" i], input[name*="discipline" i]', discipline)
 
-        loc_inp = target.locator('input[name="location"], #location-input').first
-        if await loc_inp.count() > 0:
-            curr_loc = (await loc_inp.input_value() or "").strip()
-            # Banned Lever free-text "USA" or empty -> verbatim canonical location
-            if not curr_loc or curr_loc.upper() == "USA" or curr_loc.lower() == "us":
-                await self._force_fill(target, 'input[name="location"], #location-input', "Washington, District of Columbia, United States")
+        if not lever_loc_committed:
+            loc_inp = target.locator('input[name="location"], #location-input').first
+            if await loc_inp.count() > 0:
+                curr_loc = (await loc_inp.input_value() or "").strip()
+                if not curr_loc or curr_loc.upper() == "USA" or curr_loc.lower() == "us":
+                    await self._force_fill(target, 'input[name="location"], #location-input', "Washington, District of Columbia, United States")
 
         # Handle all Lever location dropdowns (opportunityLocationId, candidate-location, etc.)
         loc_sels = await target.locator('select[name="opportunityLocationId"], select.opportunity-location, select.candidate-location, select[name*="location" i]').all()
@@ -6984,8 +7434,8 @@ class HybridATSFormFiller:
                             self.unanswered_fields.append({"portal": "Lever", "type": "textarea", "label": question_text})
                     continue
 
-                # Case E: Text input inside this card
-                txt = card.locator('input[type="text"], input[type="tel"], input[type="url"], input[type="date"], input:not([type])').first
+                # Case E: Text / Number / Email input inside this card
+                txt = card.locator('input[type="text"], input[type="tel"], input[type="url"], input[type="date"], input[type="number"], input[type="email"], input:not([type])').first
                 if await txt.count() > 0:
                     cur_val = (await txt.input_value() or "").strip()
                     if not cur_val:
@@ -7033,6 +7483,10 @@ class HybridATSFormFiller:
                 cbs = await target.locator(sel).all()
                 for cb in cbs:
                     try:
+                        # Guard against marketing/newsletter/talent-pool/arbitration checkboxes
+                        cb_txt = await cb.evaluate("el => ((el.closest('label, .application-question, div') || el.parentElement)?.innerText || '').toLowerCase()")
+                        if re.search(r"\b(?:marketing|newsletter|promotional|talent\s+(?:pool|network|community)|arbitration|waive|opt\s+out)\b", cb_txt):
+                            continue
                         if not await cb.is_checked():
                             await cb.evaluate("el => { if (!el.checked) { el.click(); el.dispatchEvent(new Event('change', { bubbles: true })); } }")
                             logger.info(f"Checked Lever compliance checkbox: {sel}")
@@ -7043,6 +7497,15 @@ class HybridATSFormFiller:
                         pass
         except Exception as e:
             logger.debug(f"Lever compliance checkbox sweep warning: {e}")
+
+        # 5. Post-fill semantic readback & repair (enforces hidden selectedLocation & protects input[name="org"])
+        try:
+            from app.services.form_engine import extract_form_model, plan_form_answers, readback_and_repair
+            _fm = await extract_form_model(target, ats="lever")
+            _pl = plan_form_answers(_fm, profile=self.profile)
+            await readback_and_repair(target, _fm, _pl, max_repairs=2)
+        except Exception as _lv_fe_err:
+            logger.debug(f"Lever post-fill readback/repair notice: {_lv_fe_err}")
 
     # ==================================================================
     # SMARTRECRUITERS
@@ -7441,8 +7904,9 @@ class HybridATSFormFiller:
                     if (p) {
                         if (p.classList.contains("required") || p.hasAttribute("required")) hasStar = true;
                         if (p.querySelector(".required, [required], [class*='required'], [class*='asterisk']")) hasStar = true;
-                        let text = p.innerText || "";
-                        if (text.includes("*") || text.includes("✱") || text.toLowerCase().includes("required")) hasStar = true;
+                        let lblEl = p.querySelector("label, legend, .label, .text, [id$='-label']");
+                        let text = lblEl ? (lblEl.innerText || "") : (p.innerText || "").split("\\n")[0];
+                        if (text.includes("*") || text.includes("✱") || /\\(required\\)/i.test(text)) hasStar = true;
                     }
                     const req = Boolean(reqAttr || hasStar);
                     let hasVal = false;
@@ -7450,6 +7914,12 @@ class HybridATSFormFiller:
                         hasVal = el.checked || (el.name && checkedGroups.has(el.name));
                     } else if (el.type === "file") {
                         hasVal = Boolean(el.files && el.files.length > 0) || Boolean(el.value && el.value.trim() !== "");
+                        if (!hasVal && p) {
+                            const pt = p.innerText || "";
+                            if (/\\.(pdf|docx?)\\b/i.test(pt) || Array.from(p.querySelectorAll("button, [role='button']")).some(b => /\\b(replace|remove|delete)\\b/i.test(b.innerText || b.getAttribute("aria-label") || ""))) {
+                                hasVal = true;
+                            }
+                        }
                     } else {
                         hasVal = Boolean(el.value && el.value.trim() !== "");
                     }
@@ -7478,13 +7948,16 @@ class HybridATSFormFiller:
                         self._fields_filled_this_pass += 1
                         self.populated_fields.append({"portal": "AuditRetry", "type": "file", "label": lbl, "value": "attached"})
                         continue
-                    # Skip raw question IDs, card IDs, or known combobox artifacts
-                    if re.match(r"^question_\d+$", lbl, re.IGNORECASE) or lbl.startswith("cards[") or re.match(r"^[0-9a-fA-F-]{20,}$", lbl) or lbl.lower() in ["country", "candidate-location"]:
+                    # Skip raw question IDs (incl. [] suffixed), card IDs, or known combobox artifacts
+                    if re.match(r"^question_\d+(?:\[\])?$", lbl, re.IGNORECASE) or lbl.startswith("cards[") or re.match(r"^[0-9a-fA-F-]{20,}$", lbl) or lbl.lower() in ["country", "candidate-location"]:
                         continue
+
+                    if not item.get('id') and not item.get('name'):
+                        continue
+                    selector = f"[id='{item['id']}']" if item.get('id') else f"[name='{item.get('name', '')}']"
 
                     # Conditional check
                     if is_conditional_followup_question(lbl, parent_question=self._last_question, parent_answer=self._last_answer):
-                        selector = f"#{item['id']}" if item.get('id') else f"[name='{item.get('name', '')}']"
                         loc = self.page.locator(selector).first
                         if await loc.count() > 0:
                             await loc.fill("N/A")
@@ -7494,7 +7967,6 @@ class HybridATSFormFiller:
                             self._record_answered(lbl, "N/A")
                         continue
 
-                    selector = f"#{item['id']}" if item.get('id') else f"[name='{item.get('name', '')}']"
                     loc = self.page.locator(selector).first
                     if await loc.count() == 0:
                         continue
@@ -7656,10 +8128,12 @@ class HybridATSFormFiller:
         if d_act and d_val and (d_act == d_val or d_act.endswith(d_val) or d_val.endswith(d_act)):
             return
 
-        # Step 4: Retry ONCE on mismatch
+        # Step 4: Retry ONCE on mismatch (hard-clear via Playwright + DOM reset before filling)
         logger.warning(f"Fill read-back mismatch on '{field_name or 'field'}': intended='{val_str}', actual='{actual}'. Retrying once...")
         await self._clear_field(loc)
         try:
+            await loc.evaluate("el => { el.value = ''; el.dispatchEvent(new Event('input', {bubbles: true})); }")
+            await loc.fill("")
             await loc.fill(val_str)
             await loc.dispatch_event("input")
             await loc.dispatch_event("change")
