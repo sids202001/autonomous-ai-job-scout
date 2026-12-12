@@ -168,7 +168,8 @@ RELOCATION_WILLINGNESS_PATTERNS = [
     r"able\s*to\s*work\s*in-?person",
     r"able\s*to\s*work\s*in-?office",
     r"able\s*to\s*work\s*on-?site",
-    r"work\s*(?:from|in)\s*(?:an?|our|the)?\s*office",
+    r"work(?:ing)?\s*(?:from|in|out\s+of)\s*(?:an?|our|the)?\s*(?:[\w\s]{0,25}\s+)?office",
+    r"open\s+to\s+working\s+(?:out\s+of|from|in)\s+(?:our|the)",
     r"office\s*presence",
     r"days?\s*(?:per|\/|a)\s*week",
     r"(?:three|four|five|2|3|4|5)\s*days\s*(?:a|per)\s*week",
@@ -662,7 +663,16 @@ def is_conditional_followup_question(
             if parent_is_non_referral_source and re.search(r"\breferr(?:al|er)\b|\btheir\s+name\b", q_low):
                 return True
             if parent_is_negative and re.search(r"(?:terminat|fired|dismiss|disciplin|convict|non-?compet|conflict|relative|clearance|veteran|disabilit|previously\s+(?:employed|worked))", pq_low):
-                if len(q_low) <= 120 and re.search(r"\b(?:company|employer|name|explain|detail|reason|specify|when|date|who|which|describe|provide|tell|list|mention)\b", q_low):
+                # Never hijack an independent standalone screening question (e.g. "Which statement best describes how you use AI tools?", "What ethnicity...", "Do you...")
+                is_independent_q = bool(
+                    re.search(
+                        r"^\s*(?:which\s+statement|which\s+of\s+the\s+following|how\s+(?:do|did|would)\s+you|"
+                        r"do\s+you|are\s+you|have\s+you|will\s+you|what\s+(?:ethnicity|gender|is\s+your\s+(?:sexual|gender|race|salary|expected)))",
+                        q_low,
+                    )
+                    or re.search(r"\b(?:ai\s+tools?|artificial\s+intelligence|ethnicity|gender|sexual\s+orientation|disability|veteran|pronouns?)\b", q_low)
+                )
+                if not is_independent_q and len(q_low) <= 120 and re.search(r"\b(?:company|employer|name|explain|detail|reason|specify|when|date|who|which|describe|provide|tell|list|mention)\b", q_low):
                     return True
 
     return False
@@ -1531,8 +1541,8 @@ def is_home_address_field(label: str) -> bool:
 # ============================================================================
 
 HOW_HEARD_PATTERNS = [
-    r"how\s*did\s*you\s*(?:hear|learn|find)",
-    r"where\s*did\s*you\s*(?:hear|see|find)",
+    r"how\s*did\s*you\s*(?:first\s+|initially\s+|originally\s+)?(?:hear|learn|find)",
+    r"where\s*did\s*you\s*(?:first\s+|initially\s+|originally\s+)?(?:hear|see|find|learn)",
     r"(?:from\s+)?which\s+(?:job\s+)?(?:site|board|source|platform|website)\s+did\s+you\s+(?:see|find|hear|learn)",
     r"which\s+(?:job\s+)?(?:site|board|source)\s+(?:led|brought)\s+you",
     r"source\s*of\s*application",

@@ -301,7 +301,11 @@ def _evaluate_field_deterministic(
             return _fail(f"Veteran status invalid / cross-field leak: got '{val}'")
         return _pass("Veteran status == Not a veteran")
 
-    if re.search(r"\bdisabilit", q_low):
+    if re.search(r"\bdisabilit", q_low) and not re.search(
+        r"\b(?:reasonable\s+accommodations?|read\s+and\s+understand|expectations?\s+and\s+policy|"
+        r"in-?office\s+(?:culture|expectations?|policy)|equal\s+opportunity\s+employer)\b",
+        q_low,
+    ):
         if val_low.startswith("yes") or ("no" not in val_low and "do not" not in val_low and "decline" not in val_low):
             return _fail(f"Disability status invalid: got '{val}'")
         return _pass("Disability == No")
@@ -361,10 +365,15 @@ def _evaluate_field_deterministic(
         except Exception:
             pass
         try:
-            from app.services.grounded_essay import is_open_text_question, verify_open_text_field
+            from app.services.grounded_essay import is_open_text_question, verify_open_text_field, check_multipart_coverage
             if is_open_text_question(label) or len(val) > 80:
                 if profile_strings is not None and val_low in profile_strings:
                     return _pass("Value grounded directly in profile.json")
+                # P1.10: Reject stub answers and missed multi-part sub-questions on coverage, not just truth
+                if is_open_text_question(label):
+                    cov_errs = check_multipart_coverage(label, val)
+                    if cov_errs:
+                        return _fail(f"Essay coverage gate failed: {'; '.join(cov_errs[:2])}")
                 ok, why = verify_open_text_field(label, val)
                 return _pass(why) if ok else _fail(why)
         except ImportError:
@@ -405,9 +414,12 @@ def _evaluate_field_deterministic(
     try:
         from form_filler import DeterministicEngine
         from app.services.form_guards import FormHaltException
+        is_choice_like = ftype in ("radio", "select", "toggle", "checkbox", "combobox", "react_select") or bool(
+            re.search(r"\b(?:which\s+(?:statement|option|of\s+the\s+following)|best\s+describes)\b", q_low)
+        )
         expected = DeterministicEngine.solve(
             label,
-            [val] if ftype in ("radio", "select", "toggle", "checkbox") else None,
+            [val] if is_choice_like else None,
             is_required=is_req,
             parent_question=parent_question,
             parent_answer=parent_answer,

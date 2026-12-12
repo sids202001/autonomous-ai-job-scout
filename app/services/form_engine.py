@@ -253,7 +253,7 @@ def classify_field_semantics(
         return "relocation_duration"
 
     # Source & conditional "If other, please specify"
-    if re.search(r"\b(?:how\s+did\s+you\s+hear|where\s+did\s+you\s+hear|referral\s+source|source\s+of\s+application)\b", lbl_low):
+    if re.search(r"\b(?:how\s+did\s+you\s+(?:first\s+|initially\s+|originally\s+)?(?:hear|learn|find)|where\s+did\s+you\s+(?:first\s+|initially\s+)?(?:hear|learn|find)|referral\s+source|source\s+of\s+application)\b", lbl_low):
         return "source_select"
     if re.search(r"\bif\s+other\b.*\bspecify\b|\bplease\s+specify\b.*\bother\b", lbl_low):
         return "source_other_specify"
@@ -1132,10 +1132,19 @@ async def fill_field_with_protocol(target, spec: FieldSpec, pa: PlannedAnswer) -
             t_low = t_str.lower()
             for idx in range(min(cnt, 100)):
                 otxt = (await menu_opts.nth(idx).inner_text() or "").strip()
-                if otxt.lower() == t_low:
+                o_low = otxt.lower()
+                # Anti-collision guards (never match 'asian' -> 'caucasian' or 'male' -> 'female')
+                if t_low == "asian" and ("caucasian" in o_low or "african" in o_low or "black" in o_low):
+                    continue
+                if t_low in ("male", "man") and ("female" in o_low or "woman" in o_low):
+                    continue
+                if o_low == t_low:
                     best_i = idx
                     break
-                if best_i < 0 and (t_low in otxt.lower() or otxt.lower() in t_low):
+                if best_i < 0 and (
+                    re.search(rf"(?:^|\b){re.escape(t_low)}(?:\b|$)", o_low)
+                    or (len(o_low) >= 3 and o_low in t_low)
+                ):
                     best_i = idx
             if best_i >= 0:
                 await menu_opts.nth(best_i).click(timeout=3000)

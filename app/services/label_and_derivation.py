@@ -520,7 +520,7 @@ def derive_answer_from_records(
             )
         )
     )
-    if is_grad_q and not is_yesno_grad and edu_list:
+    if is_grad_q and not is_yesno_grad and not re.search(r"\b(?:gpa|grade\s+point)\b", q_low) and edu_list:
         edu_rec, edu_idx = _select_education_record(q_low, edu_list)
         if edu_rec:
             end_yr = str(edu_rec.get("end_year") or _parse_year_num(edu_rec.get("end_date")) or "2024")
@@ -1098,6 +1098,10 @@ def classify_canonical_question(
         ans = _pick_choice_exact_or_best(["H-1B", "H1B", "H-1B transfer", "Other"], clean_choices) if clean_choices else "H-1B"
         if ans:
             return DerivedResolution("visa_status", ans, ["profile.compliance_and_eeo.which_visa"], "canonical required visa H-1B")
+    if re.search(r"\bwhat\s+(?:type\s+of\s+)?visa\s+are\s+you\s+on\b", q_low):
+        ans = _pick_choice_exact_or_best(["F-1 OPT", "H-1B", "Other"], clean_choices) if clean_choices else "F-1 OPT (STEM Eligible) — will require H-1B"
+        if ans:
+            return DerivedResolution("visa_status", ans, ["profile.compliance_and_eeo.visa_status", "profile.compliance_and_eeo.which_visa"], "current visa F-1 OPT STEM, will require H-1B")
 
     if re.search(r"\b(?:current\s+(?:visa|immigration)\s+status|what\s+is\s+your\s+(?:current\s+)?(?:visa|immigration|work\s+authorization)\s+status|visa\s+status|immigration\s+classification)\b", q_low):
         cands = ["F-1 OPT (STEM Eligible)", "F-1 OPT STEM", "F-1 OPT", "F-1", "OPT", "Authorized / Require Sponsorship", "Other"]
@@ -1202,11 +1206,20 @@ def classify_canonical_question(
                 derivation="Washington, DC, United States is in the Americas / North America / US -> Yes",
             )
 
-    # Pure relocation willingness / ability to work onsite via relocation
-    if re.search(
+    # Pure relocation willingness / ability to work onsite via relocation (US offices only)
+    _non_us_office = bool(
+        re.search(
+            r"\b(?:london|uk|united\s+kingdom|toronto|vancouver|montreal|canada|berlin|munich|germany|"
+            r"paris|france|amsterdam|netherlands|dublin|ireland|dubai|singapore|tokyo|japan|sydney|"
+            r"melbourne|australia|bangalore|bengaluru|mumbai|hyderabad|india|zurich|switzerland|"
+            r"tel\s+aviv|israel|stockholm|madrid|barcelona|seoul|hong\s+kong)\b",
+            q_low,
+        )
+    )
+    if not _non_us_office and re.search(
         r"\b(?:(?:un)?(?:willing|open|able)\s+to\s+relocat(?:e|ing|ion)|consider\s+relocat(?:e|ing|ion)|cannot\s+relocat(?:e|ing|ion)|relocat(?:e|ion)\s+willingness|"
-        r"(?:able|willing|available)\s+to\s+work\s+(?:on-?site|in-?office|from\s+our\s+[\w\s]{1,25}\s+office)|"
-        r"work\s+from\s+our\s+[\w\s]{1,25}\s+office\s+\d+\s+days?)\b",
+        r"(?:able|willing|available|open)\s+to\s+work(?:ing)?\s+(?:on-?site|in-?office|(?:from|out\s+of|in)\s+(?:our|the)\s+[\w\s,]{1,30}\s+office)|"
+        r"work(?:ing)?\s+(?:from|out\s+of|in)\s+(?:our|the)\s+[\w\s,]{1,30}\s+office(?:\s+\d+x?\s*(?:days?|a\s+week|per\s+week)?)?)\b",
         q_low,
     ):
         is_dc = bool(re.search(r"\b(?:washington|d\.?c\.?|district\s+of\s+columbia|arlington|northern\s+virginia|virginia|maryland)\b", q_low))
@@ -1232,16 +1245,28 @@ def classify_canonical_question(
                 derivation=f"relocation_willingness (dc={is_dc}, inverted={is_inverted}) -> {ans}",
             )
 
-    # ---- 7. Remote Preference ----
+    # ---- 7. Remote / Work Arrangement Preference (single AND multi-select checkbox groups) ----
     if re.search(
         r"\b(?:remote\s+work|work\s+remotely|work\s+in\s+a\s+remote\s+environment|remote\s+environment|"
-        r"preferred\s+work\s+(?:arrangement|environment|mode|setting|style)|"
-        r"work\s+(?:arrangement|setting|mode)\s+preference|open\s+to\s+(?:remote|hybrid)|comfortable\s+working\s+remotely)\b",
+        r"(?:preferred\s+)?work\s+arrangement(?:\(?s?\)?)?|work\s+(?:arrangement|environment|mode|setting|style)\s+(?:preference|would\s+you\s+consider)|"
+        r"which\s+work\s+arrangement|open\s+to\s+(?:remote|hybrid)|comfortable\s+working\s+remotely)\b",
         q_low,
     ):
         is_inverted = bool(re.search(r"\b(?:unable\s+to\s+work\s+remotely|uncomfortable\s+working\s+remotely|not\s+open\s+to\s+remote)\b", q_low))
+        is_multi_arr = (
+            widget_type in ("checkbox_group", "multi_select")
+            or bool(re.search(r"\b(?:select\s+all|check\s+all|all\s+that\s+apply|multiple)\b", q_low))
+        )
         if clean_choices:
-            if any(re.match(r"^(?:yes|no)\b", c, re.I) for c in clean_choices):
+            if is_multi_arr:
+                # Candidate is willing to work Remote, Hybrid, and On-site/In-office in the US
+                picks = [
+                    c for c in clean_choices
+                    if re.search(r"\b(?:remote|hybrid|on-?site|in-?office|in-?person)\b", c, re.I)
+                    and not re.search(r"\b(?:not\s+willing|none|neither|international)\b", c, re.I)
+                ]
+                ans: Any = picks if picks else clean_choices
+            elif any(re.match(r"^(?:yes|no)\b", c, re.I) for c in clean_choices):
                 ans = _yn(not is_inverted, clean_choices)
             else:
                 ans = _pick_choice_exact_or_best(
@@ -1392,7 +1417,8 @@ def classify_canonical_question(
 
     # ---- 12. Source / Referral / Relatives ----
     if re.search(
-        r"\b(?:how\s+did\s+you\s+(?:hear|learn|find\s+out)|where\s+did\s+you\s+(?:hear|find|see|discover)|"
+        r"\b(?:how\s+did\s+you\s+(?:first\s+|initially\s+|originally\s+)?(?:hear|learn|find\s+out)|"
+        r"where\s+did\s+you\s+(?:first\s+|initially\s+|originally\s+)?(?:hear|find|see|discover|learn)|"
         r"application\s+source|referral\s+source|source\s+of\s+application|what\s+brought\s+you\s+to\s+(?:this|our)\s+(?:role|job|career))\b",
         q_low,
     ):
@@ -1470,17 +1496,29 @@ def classify_canonical_question(
             derivation="standard application/privacy/truthfulness consent -> Yes/True",
         )
 
-    # ---- 15. Prior employment at Amazon/AWS or generic "ever worked at <other company>" ----
-    if re.search(r"\b(?:previously\s+(?:worked|employed)|have\s+you\s+ever\s+(?:worked|been\s+employed)|former\s+employee)\b", q_low):
+    # ---- 15. Prior employment at Amazon/AWS or generic "current or previous <company> employee" ----
+    if re.search(
+        r"\b(?:previously\s+(?:worked|employed)|have\s+you\s+ever\s+(?:worked|been\s+employed)|former\s+employee|"
+        r"(?:current\s+or\s+(?:previous|former|past)|former\s+or\s+current)\s+[\w\s\-&]{1,40}\s+employee)\b",
+        q_low,
+    ):
         if re.search(r"\b(?:amazon|aws)\b", q_low):
             is_cur_amz = bool(re.search(r"\bcurrent(?:ly)?\b", q_low))
             ans = _yn(not is_cur_amz, clean_choices or None)
             if ans:
                 return DerivedResolution("employment_history", ans, ["profile.screening_canonical.previously_employed_amazon", "profile.experience[2].company"], "worked at AWS Mar 2025-Mar 2026")
+        elif re.search(r"\b(?:one\s+tech|talviro|george\s+mason|subhash)\b", q_low):
+            ans = _yn(True, clean_choices or None)
+            if ans:
+                return DerivedResolution("employment_history", ans, ["profile.experience[0..4]"], "employer on candidate record")
         elif re.search(r"\b(?:may\s+we\s+contact|can\s+we\s+contact)\s+(?:your\s+)?current\s+employer\b", q_low):
             ans = _yn(True, clean_choices or None)
             if ans:
                 return DerivedResolution("employment_history", ans, ["profile.screening_canonical.may_contact_current_employer"], "may_contact_current_employer=Yes")
+        else:
+            ans = _yn(False, clean_choices or None)
+            if ans:
+                return DerivedResolution("employment_history", ans, ["profile.experience[0..4]"], "not a current/previous employee of this company")
 
     if re.search(r"\b(?:may\s+we\s+contact|can\s+we\s+contact|permission\s+to\s+contact)\s+(?:your\s+)?current\s+(?:employer|supervisor)\b", q_low):
         ans = _yn(True, clean_choices or None)

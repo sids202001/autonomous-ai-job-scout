@@ -2353,6 +2353,36 @@ class DeterministicEngine:
             if d_res is not None and d_res.answer is not None and str(d_res.answer).strip() != "":
                 return str(d_res.answer)
 
+        # --- Early Standalone Signature / Self-ID Date Field -> Today's Date ---
+        if not choices and re.match(r"^\s*(?:today'?s\s+|signature\s+)?date\s*\*?\s*$", q, re.IGNORECASE):
+            return datetime.now().strftime("%Y-%m-%d")
+
+        # --- Early Required US-Citizenship-Only Role Screening Guard -> JD_INELIGIBLE ---
+        if re.search(
+            r"\b(?:this\s+position\s+requires\s+u\.?s\.?\s*citizenship|u\.?s\.?\s*citizenship\s+is\s+required\s+for\s+this\s+(?:role|position))\b",
+            q,
+            re.IGNORECASE,
+        ):
+            raise FormHaltException(
+                "JD_INELIGIBLE",
+                f"Screening question requires U.S. citizenship (candidate is Indian citizen on F-1 OPT STEM): '{raw_question[:200]}'",
+                question=raw_question,
+                choices=choices,
+                root_cause_class="jd_ineligible_citizenship_required",
+            )
+
+        # --- Early Current/Previous Employee of Applying Company -> No ---
+        if re.search(
+            r"\b(?:current\s+or\s+(?:previous|former|past)|former\s+or\s+current)\s+[\w\s\-&]{1,40}\s+employee\b",
+            q,
+            re.IGNORECASE,
+        ) and not re.search(r"\b(?:amazon|aws|one\s+tech|talviro|george\s+mason|subhash)\b", q, re.IGNORECASE):
+            if choices:
+                for _c in choices:
+                    if re.match(r"^(?:no|false)\b", str(_c).strip(), re.IGNORECASE):
+                        return str(_c).strip()
+            return "No"
+
         # --- Early Relatives / Family Members Employed at Company -> No (or N/A if follow-up asks for names) ---
         if (
             re.search(
@@ -2889,7 +2919,7 @@ class DeterministicEngine:
             return _no(choices)
 
         # AI Usage Profile / Workflow Automation / How You Use AI Today
-        if re.search(r"(how\s*(do\s*)?you\s*use\s*ai|best\s*describes\s*how\s*you\s*use\s*ai|use\s*ai\s*tools\s*today|ai\s*tools\s*in\s*your\s*workflow|approach\s*to\s*using\s*ai)", q, re.IGNORECASE):
+        if re.search(r"(how\s*(?:do\s*)?you\s*(?:currently\s*)?use\s*ai|best\s*describes\s*how\s*you\s*(?:currently\s*)?use\s*ai|use\s*ai\s*tools\s*(?:today|currently)|ai\s*tools\s*in\s*your\s*workflow|approach\s*to\s*using\s*ai)", q, re.IGNORECASE):
             if choices:
                 return _pick([
                     "i design or automate workflows with ai tools (e.g., building agents, integrating ai into team processes)",
@@ -2924,7 +2954,7 @@ class DeterministicEngine:
             return _yes(choices)
 
         # Rule 9: How did you hear about this job / referral source
-        if re.search(r"(how\s*did\s*you\s*.*hear|where\s*did\s*you\s*.*hear|how\s*did\s*you\s*.*find|where\s*did\s*you\s*.*find|source\s*of\s*application|initial(ly)?\s*hear|referral\s*source)", q, re.IGNORECASE) and not re.search(r"(if\s*you\s*(chose|selected)|if\s*other|please\s*specify)", q, re.IGNORECASE):
+        if re.search(r"(how\s*did\s*you\s*(?:first\s+|initially\s+|originally\s+)?.*(?:hear|learn)|where\s*did\s*you\s*(?:first\s+|initially\s+)?.*(?:hear|learn)|how\s*did\s*you\s*.*find|where\s*did\s*you\s*.*find|source\s*of\s*application|initial(ly)?\s*hear|referral\s*source)", q, re.IGNORECASE) and not re.search(r"(if\s*you\s*(chose|selected)|if\s*other|please\s*specify)", q, re.IGNORECASE):
             return solve_how_did_you_hear(raw_question, choices, is_required=is_required)
 
         # Conditional Follow-ups: Referral / Employee / Other / Conference / Event Specification
@@ -4002,22 +4032,9 @@ class GeminiSolver:
             if grounded:
                 return self._format_and_match(grounded, choices, field_type)
 
-        # Citation-Verified Closed-World Q&A Layer (Tier 1 semantic classes + Tier 2 verified LLM):
-        # Strictly requires valid profile.json/resume citations and exact choice matching; fails closed -> None.
-        try:
-            from app.services.closed_world_qa import solve_closed_world
-            cw_res = solve_closed_world(
-                question,
-                choices=choices,
-                is_required=is_required,
-                allow_llm=True,
-            )
-            if cw_res is not None and cw_res.answer:
-                return cw_res.answer
-        except Exception as cw_err:
-            logger.debug(f"closed_world_qa fallback error: {cw_err}")
-
-        # Final deterministic safety net: section-stripped canonical & record-derivation classifier
+        # Deterministic safety net FIRST (section-stripped canonical & record-derivation classifier)
+        # so Tier-2 LLM is reserved cleanly for genuinely novel screening questions!
+        format_unmapped_diagnostic_message = None  # type: ignore
         try:
             from app.services.label_and_derivation import classify_canonical_question, format_unmapped_diagnostic_message
             can_res = classify_canonical_question(
@@ -4033,7 +4050,21 @@ class GeminiSolver:
                 return str(can_res.answer)
         except Exception as can_err:
             logger.debug(f"canonical classifier fallback error: {can_err}")
-            format_unmapped_diagnostic_message = None  # type: ignore
+
+        # Citation-Verified Closed-World Q&A Layer (Tier 1 semantic classes + Tier 2 verified LLM):
+        # Strictly requires valid profile.json/resume citations and exact choice matching; fails closed -> None.
+        try:
+            from app.services.closed_world_qa import solve_closed_world
+            cw_res = solve_closed_world(
+                question,
+                choices=choices,
+                is_required=is_required,
+                allow_llm=True,
+            )
+            if cw_res is not None and cw_res.answer:
+                return cw_res.answer
+        except Exception as cw_err:
+            logger.debug(f"closed_world_qa fallback error: {cw_err}")
 
         # Standing rule (Nov 25): Non-required fields that the bot does not know -> SKIP (leave blank, do not halt).
         if not is_required:
@@ -5470,6 +5501,20 @@ class HybridATSFormFiller:
         )
         if ans is None:
             if not is_required:
+                # P1.9: Give Tier-2 citation-verified closed-world Q&A a non-halting chance on optional novel questions
+                # (still returns "" safely without halting if unanswerable from the verified record!)
+                try:
+                    from app.services.closed_world_qa import solve_closed_world
+                    cw_opt = solve_closed_world(
+                        question,
+                        choices=choices,
+                        is_required=False,
+                        allow_llm=True,
+                    )
+                    if cw_opt is not None and cw_opt.answer:
+                        return cw_opt.answer
+                except Exception as _opt_cw_err:
+                    logger.debug(f"Optional Tier-2 QA notice: {_opt_cw_err}")
                 logger.info(f"Skipping optional unknown field ({field_type}): '{str(question)[:60]}'")
                 return ""
             ans = self.ai.solve(
@@ -6634,7 +6679,7 @@ class HybridATSFormFiller:
                                 is_required=is_req,
                                 parent_question=self._last_question,
                                 parent_answer=self._last_answer,
-                            ) or (filter_choices[0] if is_req else None)
+                            )
                             if best_choice:
                                 break
 
@@ -6671,6 +6716,9 @@ class HybridATSFormFiller:
             try:
                 iid = (await inp.get_attribute("id") or "").lower()
                 if "recaptcha" in iid:
+                    continue
+                # Never type blindly into ARIA comboboxes/dropdowns (handled by _ashby_autocompletes / form_engine)
+                if (await inp.get_attribute("role") or "").lower() == "combobox":
                     continue
                 if (await inp.input_value() or "").strip():
                     continue
@@ -7942,12 +7990,24 @@ class HybridATSFormFiller:
             for item in unfilled:
                 try:
                     lbl = item.get("label", "").strip()
-                    if item.get("type") == "file" or "resume" in lbl.lower():
-                        logger.info(f"Audit retry: re-attaching resume for [{lbl}]")
-                        await upload_resume(self.page)
-                        self._fields_filled_this_pass += 1
-                        self.populated_fields.append({"portal": "AuditRetry", "type": "file", "label": lbl, "value": "attached"})
-                        continue
+                    if item.get("type") == "file":
+                        lbl_low = lbl.lower()
+                        # NEVER re-attach resume into custom coding-test / .txt / writing-sample file uploads!
+                        if any(k in lbl_low for k in ("resume", "cv", "curriculum vitae")):
+                            logger.info(f"Audit retry: re-attaching resume for [{lbl}]")
+                            await upload_resume(self.page)
+                            self._fields_filled_this_pass += 1
+                            self.populated_fields.append({"portal": "AuditRetry", "type": "file", "label": lbl, "value": "attached"})
+                            continue
+                        elif "cover letter" in lbl_low:
+                            continue
+                        else:
+                            raise FormHaltException(
+                                "CUSTOM_FILE_UPLOAD_REQUIRED",
+                                f"Required non-resume custom file upload cannot be satisfied with master resume: '{lbl[:200]}'",
+                                question=lbl,
+                                root_cause_class="custom_file_upload_required",
+                            )
                     # Skip raw question IDs (incl. [] suffixed), card IDs, or known combobox artifacts
                     if re.match(r"^question_\d+(?:\[\])?$", lbl, re.IGNORECASE) or lbl.startswith("cards[") or re.match(r"^[0-9a-fA-F-]{20,}$", lbl) or lbl.lower() in ["country", "candidate-location"]:
                         continue
@@ -7974,6 +8034,42 @@ class HybridATSFormFiller:
                     ans = DeterministicEngine.solve(lbl) or self.ai.solve(lbl, None, item.get('type', 'text'))
                     if ans and str(ans) != "N/A":
                         if item.get('type') in ['checkbox', 'radio']:
+                            # NEVER blindly check a checkbox/radio without verifying option-label match
+                            # and mutual exclusion in Yes/No groups (prevents checking BOTH Yes and No!).
+                            cb_meta = await loc.evaluate('''el => {
+                                let optTxt = "";
+                                if (el.id) {
+                                    try {
+                                        const lf = document.querySelector(`label[for="${CSS.escape(el.id)}"]`);
+                                        if (lf && lf.innerText.trim()) optTxt = lf.innerText.trim();
+                                    } catch(e) {}
+                                }
+                                if (!optTxt) {
+                                    const cl = el.closest("label");
+                                    if (cl && cl.innerText.trim()) optTxt = cl.innerText.trim();
+                                }
+                                if (!optTxt) optTxt = (el.getAttribute("aria-label") || el.name || "").trim();
+                                const grp = el.closest("fieldset, .ashby-application-form-field-entry, .field-entry, [class*='fieldEntry'], .application-question");
+                                let siblingChecked = false;
+                                let groupSize = 1;
+                                if (grp) {
+                                    const sibs = Array.from(grp.querySelectorAll('input[type="checkbox"], input[type="radio"]'));
+                                    groupSize = sibs.length;
+                                    siblingChecked = sibs.some(s => s !== el && s.checked);
+                                }
+                                return { optTxt, siblingChecked, groupSize };
+                            }''')
+                            opt_txt = (cb_meta.get("optTxt") or "").strip().lower()
+                            ans_low = str(ans).strip().lower()
+                            # In a multi-option group (e.g. Yes/No checkbox group), only check the matching option
+                            # and never check a second conflicting option when a sibling is already checked.
+                            if cb_meta.get("groupSize", 1) > 1:
+                                if cb_meta.get("siblingChecked"):
+                                    continue
+                                if opt_txt and opt_txt != ans_low and not (ans_low in ("yes", "no") and opt_txt.startswith(ans_low)):
+                                    continue
+                            elif ans_low in ("no", "false"):
+                                continue
                             await loc.check(force=True)
                         else:
                             await loc.fill(str(ans))
@@ -7981,12 +8077,15 @@ class HybridATSFormFiller:
                         self._fields_filled_this_pass += 1
                         self.populated_fields.append({"portal": "AuditRetry", "type": item.get('type', 'text'), "label": lbl, "value": str(ans)})
                     elif ans and str(ans) == "N/A":
-                        await loc.fill("N/A")
-                        logger.info(f"Audit retry: [{lbl[:30]}] → N/A")
-                        self._fields_filled_this_pass += 1
-                        self.populated_fields.append({"portal": "AuditRetry", "type": item.get('type', 'text'), "label": lbl, "value": "N/A"})
+                        if item.get('type') not in ['checkbox', 'radio']:
+                            await loc.fill("N/A")
+                            logger.info(f"Audit retry: [{lbl[:30]}] → N/A")
+                            self._fields_filled_this_pass += 1
+                            self.populated_fields.append({"portal": "AuditRetry", "type": item.get('type', 'text'), "label": lbl, "value": "N/A"})
                     else:
                         self.unanswered_fields.append({"portal": "AuditRetry", "type": item.get('type', 'text'), "label": lbl})
+                except FormHaltException:
+                    raise
                 except Exception:
                     self.unanswered_fields.append({"portal": "AuditRetry", "type": item.get('type', 'text'), "label": lbl})
 
@@ -8594,6 +8693,12 @@ async def launch_and_fill_job(
                     )
                 except Exception:
                     pass
+
+        try:
+            from app.services.requirement_evidence import persist_application_answer_plan
+            persist_application_answer_plan()
+        except Exception as _plan_err:
+            logger.debug(f"persist_application_answer_plan notice: {_plan_err}")
 
         return pw, browser
     except Exception:

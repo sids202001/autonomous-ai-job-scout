@@ -42,11 +42,12 @@ class TestFactLedgerCompleteness(unittest.TestCase):
         prof = load_canonical_profile()
         ledger = build_fact_ledger(prof)
 
-        # Mandatory CANDIDATE_FACTS from Resume, Cover Letter, GitHub, and Portfolio
+        # Mandatory confirmed CANDIDATE_FACTS from Resume, Cover Letter, GitHub, and Portfolio
+        # (EXP_SMS_GROUP + Odoo, D3.js, Android Studio, CloudFormation remain flagged provisional/uncitable per P0.7)
         for fid in (
             "EXP_ONE_TECH", "EXP_AWS_VALIDATION", "EXP_AWS_MONITORING", "EXP_AWS_MCP_ASSISTANT",
             "EXP_AWS_BACKEND", "EXP_AWS_ONCALL_SQL", "EXP_AWS_SUPPLY_CHAIN", "EXP_GMU_RA",
-            "EXP_TALVIRO", "EXP_SUBHASH_SNOWFLAKE", "EXP_SMS_GROUP",
+            "EXP_TALVIRO", "EXP_SUBHASH_SNOWFLAKE",
             "PROJ_JOB_SCOUT", "PROJ_FUNDPILOT", "PROJ_COVID_ML", "PROJ_STOCK_ANALYZER",
             "PROJ_CMS", "PROJ_BI_DASHBOARDS", "PROJ_BILL_SPLITTER",
             "PROJ_BANKING_AUTOMATION", "PROJ_AIRLINE_ANDROID",
@@ -56,13 +57,13 @@ class TestFactLedgerCompleteness(unittest.TestCase):
             self.assertIn(f"fact.{fid}", ledger, f"Missing ledger citation: fact.{fid}")
             self.assertTrue(CANDIDATE_FACTS[fid].get("source"), f"Missing source citation on {fid}")
 
-        # Closed gaps from Resume + Portfolio + GitHub
+        # Closed confirmed gaps from Resume + GitHub
         all_skills_low = ledger.get("derived.all_skills", "").lower()
         for expected_skill in (
             "python", "sql", "typescript", "javascript", "java", "c++",
-            "cloudformation", "sns", "sqs", "spacy", "nltk", "hugging face",
-            "d3.js", "tailwind css", "jupyter", "dax", "power query", "telegram",
-            "sec edgar", "odoo", "android studio", "webcrypto", "tesseract.js",
+            "sns", "sqs", "spacy", "nltk", "hugging face",
+            "tailwind css", "jupyter", "dax", "power query", "telegram",
+            "sec edgar", "webcrypto", "tesseract.js",
         ):
             self.assertIn(expected_skill, all_skills_low, f"Skill gap in ledger: {expected_skill}")
 

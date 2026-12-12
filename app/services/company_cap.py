@@ -139,8 +139,20 @@ class CompanyCapTracker:
                         job_url TEXT NOT NULL,
                         applied_at TIMESTAMP NOT NULL,
                         status TEXT NOT NULL,
-                        match_reason TEXT
+                        match_reason TEXT,
+                        verified INTEGER DEFAULT 1
                     )
+                """)
+                # Non-destructive migration for existing DBs
+                cs_cols = {r[1] for r in conn.execute("PRAGMA table_info(company_submissions)").fetchall()}
+                if "verified" not in cs_cols:
+                    conn.execute("ALTER TABLE company_submissions ADD COLUMN verified INTEGER DEFAULT 1")
+                # Annotate any previously saved unverified confirmation-uncertain rows so caps never count them
+                conn.execute("""
+                    UPDATE company_submissions
+                    SET status = 'unverified_submitted', verified = 0
+                    WHERE status = 'submitted'
+                      AND lower(coalesce(match_reason, '')) LIKE '%not definitively show%'
                 """)
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS employer_caps (
@@ -333,6 +345,7 @@ class CompanyCapTracker:
                     SELECT applied_at, role_title, status FROM company_submissions
                     WHERE (company_norm = ? OR (ats_domain != '' AND ats_domain = ?))
                       AND status = 'submitted'
+                      AND COALESCE(verified, 1) = 1
                       AND applied_at >= ?
                     ORDER BY applied_at DESC LIMIT 1
                 """, (norm_company, ats_domain, cooldown_cutoff)).fetchone()
@@ -358,6 +371,7 @@ class CompanyCapTracker:
                     WHERE (company_norm = ? OR (ats_domain != '' AND ats_domain = ?))
                       AND applied_at >= ?
                       AND status = 'submitted'
+                      AND COALESCE(verified, 1) = 1
                 """
                 res = conn.execute(query, (norm_company, ats_domain, cutoff)).fetchone()
                 prior_count = res["count"] if res else 0

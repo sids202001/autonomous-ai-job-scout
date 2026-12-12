@@ -674,9 +674,20 @@ class OptionAligner:
                 if any(d in c.lower() for d in ["decline to self-identify", "decline to state", "prefer not to answer", "i do not wish"]):
                     return c
 
-        # 8. Substring match
+        # 8. State abbreviation normalization + word-boundary substring match
+        # Prevent 2-letter state codes like "CO" from matching substrings inside "District of COlumbia"!
+        if v_low in ("district of columbia", "washington, dc", "washington dc", "dc", "d.c."):
+            for target_dc in ("dc", "d.c.", "district of columbia", "washington, dc", "washington, d.c."):
+                for c in choices:
+                    if c.strip().lower() == target_dc:
+                        return c
         for c in choices:
-            if v_low in c.lower() or c.lower() in v_low:
+            c_low = c.strip().lower()
+            if not c_low:
+                continue
+            if len(v_low) >= 3 and re.search(rf"(?:^|\b){re.escape(v_low)}(?:\b|$)", c_low):
+                return c
+            if len(c_low) >= 4 and re.search(rf"(?:^|\b){re.escape(c_low)}(?:\b|$)", v_low):
                 return c
 
         return None

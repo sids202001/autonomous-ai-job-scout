@@ -69,9 +69,15 @@ class RetryQueueManager:
                         last_attempt_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                         terminal INTEGER DEFAULT 0,
                         terminal_reason TEXT,
-                        last_status TEXT
+                        last_status TEXT,
+                        receipt_verified INTEGER DEFAULT 0
                     )
                 """)
+                ra_cols = {r[1] for r in conn.execute("PRAGMA table_info(role_attempts)").fetchall()}
+                if "receipt_verified" not in ra_cols:
+                    conn.execute("ALTER TABLE role_attempts ADD COLUMN receipt_verified INTEGER DEFAULT 0")
+                if "verification_tier" not in ra_cols:
+                    conn.execute("ALTER TABLE role_attempts ADD COLUMN verification_tier TEXT DEFAULT ''")
                 conn.execute("""
                     CREATE TABLE IF NOT EXISTS retry_queue (
                         queue_id TEXT PRIMARY KEY,
@@ -214,12 +220,22 @@ class RetryQueueManager:
                 row = cursor.fetchone()
 
                 if not row and url:
-                    # Also check by exact URL to prevent relaunching across legacy hash keys
+                    # Also check by exact URL OR canonical posting ID (UUID / Greenhouse job_id / Lever posting_id)
+                    # to enforce terminal parking for CHALLENGE_BLOCKED postings across /apply suffixes,
+                    # query params, or title edits — relaunch allowed ONLY on a genuinely NEW posting ID!
+                    canonical_id = self.extract_canonical_job_id(url)
+                    id_token = canonical_id.split(":", 1)[1] if ":" in canonical_id else ""
                     cursor.execute(
                         "SELECT attempt_count, terminal, terminal_reason FROM role_attempts WHERE url = ? AND (terminal = 1 OR last_attempt_at >= ?) ORDER BY last_attempt_at DESC LIMIT 1",
                         (url, (datetime.now(timezone.utc) - timedelta(seconds=TERMINAL_PARK_SECONDS)).isoformat())
                     )
                     row = cursor.fetchone()
+                    if not row and id_token and len(id_token) >= 6:
+                        cursor.execute(
+                            "SELECT attempt_count, terminal, terminal_reason FROM role_attempts WHERE url LIKE ? AND terminal = 1 ORDER BY last_attempt_at DESC LIMIT 1",
+                            (f"%{id_token}%",)
+                        )
+                        row = cursor.fetchone()
 
                 if not row:
                     return True, "ELIGIBLE_INITIAL: First attempt (1/2).", 1
@@ -371,7 +387,8 @@ class RetryQueueManager:
                     terminal_reason = f"SUBMITTED: {reason}"
                     cursor.execute("""
                         UPDATE role_attempts
-                        SET terminal = 1, terminal_reason = ?, last_status = 'SUBMITTED'
+                        SET terminal = 1, terminal_reason = ?, last_status = 'SUBMITTED',
+                            receipt_verified = 1, verification_tier = 'receipt_verified_post_nov18'
                         WHERE role_key = ?
                     """, (terminal_reason, role_key))
                     cursor.execute("DELETE FROM retry_queue WHERE role_key = ?", (role_key,))

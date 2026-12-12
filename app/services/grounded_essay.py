@@ -387,10 +387,10 @@ CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
         ],
         "text": "My technical stack spans Python, SQL, JavaScript, TypeScript, Java, R, and C++; databases including "
                 "PostgreSQL, MongoDB, Redshift, Snowflake, SQLite, and DynamoDB; AWS (S3, EC2, Lambda, Step Functions, "
-                "Batch, API Gateway, CloudWatch, IAM, ECS, EBS, CloudFormation, SNS, SQS); frameworks including React.js, "
+                "Batch, API Gateway, CloudWatch, IAM, ECS, EBS, SNS, SQS); frameworks including React.js, "
                 "Next.js, Node.js, Express.js, Flask, FastAPI, Gunicorn, RESTful APIs, Pandas, NumPy, SciPy, scikit-learn, "
                 "XGBoost, spaCy, NLTK, Hugging Face, Playwright, IndexedDB, WebCrypto, Tesseract.js, Recharts, Three.js, "
-                "D3.js, and Tailwind CSS; and tools including Docker, Kubernetes, Pytest, Git, Jira, Jupyter, Power BI "
+                "and Tailwind CSS; and tools including Docker, Kubernetes, Pytest, Git, Jira, Jupyter, Power BI "
                 "(DAX, Power Query), Tableau, Excel, Telegram, SEC EDGAR, and CI/CD Pipelines.",
     },
     "EDU": {
@@ -427,34 +427,37 @@ CANDIDATE_FACTS: Dict[str, Dict[str, Any]] = {
     "PROJ_AIRLINE_ANDROID": {
         "source": "github/portfolio",
         "kinds": ["project", "java", "android", "sql", "mobile"],
-        "anchors": ["airline management system", "android", "java", "android studio", "xml", "sql"],
+        "anchors": ["airline management system", "android", "java", "xml", "sql"],
         "achievements": [
             "airline management system", "android application", "relational schema design", "sql query optimization",
         ],
         "metrics": [],
         "tags": [
-            "java", "android", "android studio", "xml", "sql", "mobile", "database", "schema", "project",
+            "java", "android", "xml", "sql", "mobile", "database", "schema", "project",
         ],
-        "text": "I co-built an Airline Management System Android application in Java, Android Studio, XML, and SQL, "
+        "text": "I co-built an Airline Management System Android application in Java, XML, and SQL, "
                 "focusing on backend relational schema design and SQL query optimization for passenger and operations workflows.",
     },
+}
+
+# Provisional / unconfirmed items: FLAGGED UNCONFIRMED & UNCITABLE until Shiva explicitly confirms.
+# Never included in CANDIDATE_FACTS, Fact Ledger, prompts, or allowed in any generated answer.
+PROVISIONAL_UNCONFIRMED_FACTS: Dict[str, Dict[str, Any]] = {
     "EXP_SMS_GROUP": {
-        "source": "portfolio",
-        "kinds": ["experience", "python", "sql", "backend", "erp"],
-        "anchors": ["sms group", "odoo", "erp", "python", "database indexes", "relational schemas"],
-        "achievements": [
-            "sms group", "odoo framework", "eliminating 15% of manual operational workflows",
-            "decreasing critical query runtimes by 20%", "tuned database indexes",
-        ],
-        "metrics": ["15%", "20%"],
-        "tags": [
-            "python", "odoo", "erp", "sql", "database", "indexing", "schema", "backend", "optimization", "software",
-        ],
-        "text": "As a Software Developer at SMS Group (Mumbai, India, Feb 2022 - May 2022), I programmed custom ERP "
-                "business logic in Python's Odoo framework eliminating 15% of manual operational workflows, and tuned "
-                "database indexes and relational schemas to decrease critical query runtimes by 20%.",
+        "source": "portfolio (unconfirmed)",
+        "confirmed": False,
+        "citable": False,
+        "text": "SMS Group internship (Mumbai, India, Feb 2022 - May 2022) — provisional/uncitable until confirmed.",
     },
 }
+
+PROVISIONAL_UNCITABLE_TERMS = (
+    "sms group",
+    "odoo",
+    "d3.js",
+    "android studio",
+    "cloudformation",
+)
 
 FACT_KEYS_ORDERED = list(CANDIDATE_FACTS.keys())
 
@@ -513,7 +516,8 @@ COMPANY_BOILERPLATE_RE = re.compile(
     r"unlimited\s+pto|affirmative\s+action|protected\s+veteran|sexual\s+orientation|national\s+origin|"
     r"gender\s+identity|reasonable\s+accommodation|background\s+check|e-verify|drug-free\s+workplace|"
     r"privacy\s+policy|cookie\s+policy|terms\s+of\s+service|does\s+not\s+discriminate|"
-    r"actual\s+compensation\s+may\s+vary|determined\s+by\s+role,\s*level|offers\s+stock\s+options)\b",
+    r"actual\s+compensation\s+may\s+vary|determined\s+by\s+role,\s*level|offers\s+stock\s+options|"
+    r"within\s+each\s+range.*pay\s+is\s+based|individual\s+pay\s+is\s+based\s+on\s+factors)\b",
     re.IGNORECASE,
 )
 
@@ -587,6 +591,18 @@ def set_application_context(
     with _LOCK:
         _GLOBAL_CTX.clear()
         _GLOBAL_CTX.update(ctx)
+    try:
+        from app.services.requirement_evidence import build_requirement_evidence_plan
+        build_requirement_evidence_plan(
+            company=ctx["company"],
+            title=ctx["title"],
+            url=ctx["url"],
+            jd_text=ctx["jd_text"],
+            about_text=ctx["about_text"],
+            set_active=True,
+        )
+    except Exception:
+        pass
     return ctx
 
 
@@ -1403,6 +1419,78 @@ def rank_candidate_facts_for_question(
     return ranked
 
 
+# ============================================================================
+# Multi-Part Question Decomposition & No-Stub Coverage Gate (P1.10)
+# ============================================================================
+
+_MULTIPART_PROBES: List[Tuple[str, str, str, str]] = [
+    (
+        "your_role",
+        r"\b(?:what\s+(?:was|is)\s+your\s+role|your\s+(?:specific\s+)?role|your\s+contribution|which\s+(?:professional\s+)?role)\b",
+        r"\b(?:my\s+role|i\s+(?:built|designed|implemented|owned|developed|architected|led|maintained|worked\s+as)|software\s+(?:dev(?:elopment|eloper)?|engineer)|research\s+assistant|business\s+analyst|at\s+(?:amazon|aws|one\s+tech|talviro|george\s+mason|subhash))\b",
+        "your specific role / related professional role",
+    ),
+    (
+        "what_was_hard",
+        r"\b(?:what\s+was\s+(?:hard|difficult|challenging|tricky)\s+about|challenge(?:s)?\s+(?:you\s+faced|involved)|hardest\s+part|obstacle)\b",
+        r"\b(?:hard(?:est)?|challeng(?:e|ing)|difficult|prevent(?:ing)?\s+(?:factual\s+)?invention|without\s+breaking|intermittent|race\s+condition|timeout|edge\s+case|trade-?off|strict\s+verif|zero-?knowledge|offline|latency|bottleneck|fail(?:ure|ing)|debug|complex|constraint|unreliable|invalid\s+data)\b",
+        "what was hard / challenging about it",
+    ),
+    (
+        "tech_stack",
+        r"\b(?:what\s+(?:tech\s+)?stack|technologies\s+did\s+you\s+use|tools\s+(?:and\s+technologies\s+)?did\s+you\s+use|front\s*end,\s*back\s*end|model/api)\b",
+        r"\b(?:python|typescript|javascript|java|sql|react|next\.js|node\.js|express|flask|fastapi|aws|s3|lambda|step\s+functions|docker|kubernetes|playwright|gemini|postgresql|mongodb|sqlite|indexeddb|webcrypto|pytest|yfinance|xgboost|pandas)\b",
+        "the tech stack / tools used",
+    ),
+    (
+        "problem_solved",
+        r"\b(?:what\s+problem\s+did\s+it\s+solve|problem\s+(?:it\s+)?solv(?:ed|es)|what\s+it\s+does)\b",
+        r"\b(?:solv(?:e|ed|es|ing)|prevent(?:s|ed|ing)?|automat(?:e|ed|es|ing)|generat(?:e|ed|es)|track(?:s|ed|ing)|detect(?:s|ed|ing)|stop(?:s|ped|ping)|evaluat(?:e|ed|es)|cut\s+failure|reduc(?:e|ed|ing)|enabl(?:e|ed|es)|built\s+.{5,60}\s+(?:that|to|for|with))\b",
+        "what it does / what problem it solved",
+    ),
+]
+
+
+def decompose_multipart_question(question: str) -> List[Dict[str, str]]:
+    """Extract explicit sub-parts requested by a multi-part open-text question."""
+    if not question:
+        return []
+    q_low = question.lower()
+    parts: List[Dict[str, str]] = []
+    for part_id, q_pat, ans_pat, desc in _MULTIPART_PROBES:
+        if re.search(q_pat, q_low, re.IGNORECASE):
+            parts.append({"part_id": part_id, "answer_pattern": ans_pat, "description": desc})
+    return parts
+
+
+def check_multipart_coverage(question: str, answer: str) -> List[str]:
+    """
+    No-stub & multi-part coverage gate (P1.10).
+    Rejects:
+    - Stub answers (< 2 sentences or < 25 words) for multi-part / descriptive / why-company / project prompts
+    - Missing coverage of explicit sub-parts asked in a multi-part question
+    """
+    errs: List[str] = []
+    if not question or not answer:
+        return errs
+    min_s, _ = _requested_sentence_bounds(question)
+    sents = split_sentences(answer)
+    words = [w for w in re.findall(r"[A-Za-z0-9]+", answer) if w]
+    if min_s >= 2:
+        if len(sents) < 2:
+            errs.append(f"Stub answer rejected on coverage: expected >=2 sentences, got {len(sents)}")
+        elif len(words) < 25:
+            errs.append(f"Stub answer rejected on coverage: too brief ({len(words)} words < 25 minimum)")
+
+    parts = decompose_multipart_question(question)
+    if len(parts) >= 2:
+        ans_low = answer.lower()
+        for part in parts:
+            if not re.search(part["answer_pattern"], ans_low, re.IGNORECASE):
+                errs.append(f"Multi-part coverage gap: question asked for '{part['description']}' but draft did not address it")
+    return errs
+
+
 def verify_grounded_essay(
     answer: str,
     claims: Optional[List[Dict[str, Any]]],
@@ -1443,6 +1531,13 @@ def verify_grounded_essay(
     if len(answer or "") < 45 or len(answer or "") > 1100:
         errors.append(f"Answer length ({len(answer or '')} chars) out of bounds [45, 1100]")
 
+    # No-stub & multi-part coverage check (P1.10)
+    if question:
+        cov_errs = check_multipart_coverage(question, answer or "")
+        for ce in cov_errs:
+            if ce not in errors:
+                errors.append(ce)
+
     for pat in BANNED_PHRASES:
         m = re.search(pat, answer or "", re.IGNORECASE)
         if m:
@@ -1451,6 +1546,12 @@ def verify_grounded_essay(
     m_bp = COMPANY_BOILERPLATE_RE.search(answer or "")
     if m_bp:
         errors.append(f"HR/salary/EEO boilerplate copied into answer: '{m_bp.group(0)}'")
+
+    # Never cite provisional/unconfirmed items until Shiva confirms
+    ans_low_check = (answer or "").lower()
+    for p_term in PROVISIONAL_UNCITABLE_TERMS:
+        if re.search(rf"(?<![a-z0-9]){re.escape(p_term)}(?![a-z0-9])", ans_low_check):
+            errors.append(f"Provisional unconfirmed/uncitable item cited: '{p_term}'")
 
     for false_probe in FALSE_DOMAIN_PROBES:
         if false_probe in _norm_text(answer) and (not company_corpus or false_probe not in company_corpus):
@@ -1871,12 +1972,28 @@ def rewrite_repair_grounded_essay(
     if caller is not None:
         top_fact_ids = [fid for fid, _, _ in ranked_facts[:6]]
         facts_block = "\n".join(f"[{fid}] {CANDIDATE_FACTS[fid]['text']}" for fid in top_fact_ids)
+        sub_parts = decompose_multipart_question(question)
+        parts_block = (
+            "\nEXPLICIT SUB-PARTS THAT MUST ALL BE ANSWERED:\n- "
+            + "\n- ".join(p["description"] for p in sub_parts)
+            + "\n"
+            if sub_parts
+            else ""
+        )
+        plan_block = ""
+        try:
+            from app.services.requirement_evidence import format_plan_for_prompt
+            plan_block = format_plan_for_prompt(max_items=4)
+        except Exception:
+            plan_block = ""
         repair_user = (
             f"QUESTION: {question}\n"
-            f"SENTENCE COUNT REQUIRED: {min_s} to {max_s} sentences\n"
-            f"FAILED DRAFT:\n{draft_answer}\n\n"
-            f"JUDGE ERRORS TO FIX:\n- " + "\n- ".join(judge_errors[:6]) + "\n\n"
-            f"VERIFIED CANDIDATE FACTS:\n{facts_block}\n"
+            f"SENTENCE COUNT REQUIRED: {min_s} to {max_s} sentences (minimum 25 words if >=2 sentences)\n"
+            + parts_block
+            + f"FAILED DRAFT:\n{draft_answer}\n\n"
+            + f"JUDGE ERRORS TO FIX:\n- " + "\n- ".join(judge_errors[:6]) + "\n\n"
+            + (f"{plan_block}\n\n" if plan_block else "")
+            + f"VERIFIED CANDIDATE FACTS:\n{facts_block}\n"
             + (
                 f"\nCOMPANY SOURCES — ABOUT PAGE:\n{(sources.get('about_text') or '')[:2000]}\n"
                 f"\nCOMPANY SOURCES — JOB DESCRIPTION:\n{(sources.get('jd_text') or '')[:3000]}\n"
@@ -2008,13 +2125,45 @@ def write_grounded_open_answer(
         _register(question, cached)
         return cached["answer"]
 
+    # Build / refresh Requirement -> Evidence plan against the specific JD (P1.8)
+    plan_block = ""
+    covered_req_ids: List[str] = []
+    try:
+        from app.services.requirement_evidence import (
+            build_requirement_evidence_plan,
+            format_plan_for_prompt,
+            record_application_answer,
+        )
+        req_plan = build_requirement_evidence_plan(
+            company=sources.get("company") or (ctx or {}).get("company", ""),
+            title=sources.get("title") or (ctx or {}).get("title", ""),
+            url=sources.get("url") or (ctx or {}).get("url", ""),
+            jd_text=sources.get("jd_text", ""),
+            about_text=sources.get("about_text", ""),
+            set_active=True,
+        )
+        plan_block = format_plan_for_prompt(req_plan, max_items=5)
+        covered_req_ids = [m["req_id"] for m in (req_plan.get("requirement_evidence_map") or [])[:4]]
+    except Exception:
+        record_application_answer = None  # type: ignore
+
     min_s, max_s = _requested_sentence_bounds(question)
     top_fact_ids = [fid for fid, _, _ in ranked_facts[:6]]
     facts_block = "\n".join(f"[{fid}] {CANDIDATE_FACTS[fid]['text']}" for fid in top_fact_ids)
+    sub_parts = decompose_multipart_question(question)
+    parts_block = (
+        "\nEXPLICIT SUB-PARTS TO COVER (answer EVERY part clearly, no stubs):\n- "
+        + "\n- ".join(p["description"] for p in sub_parts)
+        + "\n"
+        if sub_parts
+        else ""
+    )
     user = (
         f"QUESTION: {question}\n"
-        f"SENTENCE COUNT REQUIRED: {min_s} to {max_s} sentences\n"
+        f"SENTENCE COUNT REQUIRED: {min_s} to {max_s} sentences (no 1-sentence stubs)\n"
+        + parts_block
         + (f"COMPANY: {sources['company']}\nROLE: {sources.get('title','')}\n" if sources.get("company") else "")
+        + (f"\n{plan_block}\n" if plan_block else "")
         + f"\nTOP MATCHING CANDIDATE FACTS:\n{facts_block}\n"
         + (
             f"\nCOMPANY SOURCES — ABOUT PAGE ({sources['about_source']}):\n{sources['about_text'][:2500]}\n"
@@ -2067,6 +2216,14 @@ def write_grounded_open_answer(
                 with _LOCK:
                     _cache_put(_ESSAY_CACHE, cache_key, rec)
                 _register(question, rec)
+                if record_application_answer:
+                    record_application_answer(
+                        question=question,
+                        answer=answer,
+                        tier="grounded_essay_llm",
+                        citations=top_fact_ids[:3],
+                        requirements_covered=covered_req_ids,
+                    )
                 logger.info(f"[GROUNDED_ESSAY] Wrote grounded answer (LLM) for '{question}': {answer}")
                 return answer
             last_errors = errs
@@ -2093,6 +2250,14 @@ def write_grounded_open_answer(
                 with _LOCK:
                     _cache_put(_ESSAY_CACHE, cache_key, rec)
                 _register(question, rec)
+                if record_application_answer:
+                    record_application_answer(
+                        question=question,
+                        answer=repaired["answer"],
+                        tier="grounded_essay_repaired",
+                        citations=top_fact_ids[:3],
+                        requirements_covered=covered_req_ids,
+                    )
                 logger.info(f"[GROUNDED_ESSAY] Wrote repaired grounded answer for '{question}': {repaired['answer']}")
                 return repaired["answer"]
 
@@ -2115,6 +2280,14 @@ def write_grounded_open_answer(
         with _LOCK:
             _cache_put(_ESSAY_CACHE, cache_key, rec)
         _register(question, rec)
+        if record_application_answer:
+            record_application_answer(
+                question=question,
+                answer=det["answer"],
+                tier="grounded_essay_deterministic",
+                citations=top_fact_ids[:3],
+                requirements_covered=covered_req_ids,
+            )
         logger.info(f"[GROUNDED_ESSAY] Wrote verified grounded answer for '{question}': {det['answer']}")
         return det["answer"]
 

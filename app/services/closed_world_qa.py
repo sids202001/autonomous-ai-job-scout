@@ -51,6 +51,60 @@ _MAX_REGISTRY_ENTRIES = 256
 _VERIFIED_QA_REGISTRY: Dict[str, Dict[str, Any]] = {}
 _LLM_QA_CACHE: Dict[str, Optional[Dict[str, Any]]] = {}
 
+# Tier-2 novel-question telemetry (P1.9)
+_TIER2_STATS: Dict[str, Any] = {
+    "invoked": 0,
+    "answered": 0,
+    "halted": 0,
+    "events": [],
+}
+
+
+def reset_tier2_stats() -> None:
+    """Reset in-process Tier-2 novel-question firing counters."""
+    _TIER2_STATS["invoked"] = 0
+    _TIER2_STATS["answered"] = 0
+    _TIER2_STATS["halted"] = 0
+    _TIER2_STATS["events"] = []
+
+
+def get_tier2_stats() -> Dict[str, Any]:
+    """Return a snapshot of Tier-2 novel-question firing counts (invoked, answered, halted, events)."""
+    return {
+        "invoked": int(_TIER2_STATS["invoked"]),
+        "answered": int(_TIER2_STATS["answered"]),
+        "halted": int(_TIER2_STATS["halted"]),
+        "events": list(_TIER2_STATS["events"]),
+    }
+
+
+def _record_tier2_event(
+    question: str,
+    choices: Optional[List[str]],
+    outcome: str,
+    answer: str = "",
+    citations: Optional[List[str]] = None,
+    reason: str = "",
+) -> None:
+    _TIER2_STATS["invoked"] += 1
+    if outcome == "answered":
+        _TIER2_STATS["answered"] += 1
+    else:
+        _TIER2_STATS["halted"] += 1
+    ev_list = _TIER2_STATS["events"]
+    if len(ev_list) >= _MAX_REGISTRY_ENTRIES:
+        ev_list.pop(0)
+    ev_list.append(
+        {
+            "question": str(question or "")[:200],
+            "choices": list(choices or [])[:8],
+            "outcome": outcome,
+            "answer": str(answer or "")[:240],
+            "citations": list(citations or []),
+            "reason": str(reason or "")[:180],
+        }
+    )
+
 
 @dataclass
 class VerifiedQAResult:
@@ -66,11 +120,17 @@ def _bounded_put(store: Dict[str, Any], key: str, val: Any) -> None:
     store[key] = val
 
 
+def _qa_registry_key(question: str, answer: str) -> str:
+    q_clean = re.sub(r"[\s\*✱]+$", "", (question or "").strip().lower())
+    a_clean = re.sub(r"\s+", " ", (answer or "").strip().lower())
+    return f"{q_clean}||{a_clean}"
+
+
 def register_verified_qa(question: str, answer: str, citations: List[str], tier: str, reasoning: str = "") -> None:
     """Register a citation-verified closed-world answer for presubmit_review verification."""
     if not question or not answer:
         return
-    key = f"{question.strip().lower()}||{answer.strip().lower()}"
+    key = _qa_registry_key(question, answer)
     _bounded_put(
         _VERIFIED_QA_REGISTRY,
         key,
@@ -88,8 +148,7 @@ def lookup_verified_qa(question: str, answer: str) -> Optional[Dict[str, Any]]:
     """Lookup whether (question, answer) was produced and citation-verified by closed_world_qa."""
     if not question or not answer:
         return None
-    key = f"{question.strip().lower()}||{answer.strip().lower()}"
-    return _VERIFIED_QA_REGISTRY.get(key)
+    return _VERIFIED_QA_REGISTRY.get(_qa_registry_key(question, answer))
 
 
 def _load_profile_safe(profile: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -132,7 +191,12 @@ def build_fact_ledger(profile: Optional[Dict[str, Any]] = None) -> Dict[str, str
 
     def _walk(prefix: str, obj: Any) -> None:
         if isinstance(obj, dict):
+            # Never flatten provisional/unconfirmed/uncitable blocks into the closed-world Fact Ledger
+            if obj.get("citable") is False or obj.get("confirmed") is False:
+                return
             for k, v in obj.items():
+                if str(k) == "provisional_unconfirmed":
+                    continue
                 child = f"{prefix}.{k}" if prefix else str(k)
                 _walk(child, v)
         elif isinstance(obj, list):
@@ -654,12 +718,14 @@ def _verify_llm_qa_response(
             return None
         valid_citations.append(cs)
 
-    # 2. If choices are provided, answer MUST match an exact choice verbatim (case-insensitive canonicalization)
+    # 2. If choices are provided, answer MUST match an exact choice verbatim (case-insensitive / punctuation-trimmed canonicalization)
     clean_choices = [str(x).strip() for x in (choices or []) if str(x).strip()]
     if clean_choices:
         matched_choice = None
+        ans_norm_ch = re.sub(r"[\s\.,;:]+$", "", answer.strip().lower())
         for ch in clean_choices:
-            if ch.lower() == answer.lower():
+            ch_norm = re.sub(r"[\s\.,;:]+$", "", ch.strip().lower())
+            if ch.lower() == answer.lower() or (ans_norm_ch and ch_norm == ans_norm_ch):
                 matched_choice = ch
                 break
         if matched_choice is None:
@@ -669,6 +735,16 @@ def _verify_llm_qa_response(
 
     ans_low = answer.lower()
     q_low = question.lower()
+
+    # 2b. Never cite provisional/unconfirmed items (SMS Group, Odoo, D3.js, Android Studio, CloudFormation)
+    try:
+        from app.services.grounded_essay import PROVISIONAL_UNCITABLE_TERMS
+        for p_term in PROVISIONAL_UNCITABLE_TERMS:
+            if re.search(rf"(?<![a-z0-9]){re.escape(p_term)}(?![a-z0-9])", ans_low):
+                logger.warning(f"[CLOSED_WORLD_QA] Rejecting provisional uncitable term '{p_term}' in answer")
+                return None
+    except Exception:
+        pass
 
     # 3. Mechanical invariant guards (never violate hard truths!)
     # 3a. Never falsely claim US citizenship / permanent residency
@@ -748,10 +824,18 @@ def _call_closed_world_llm(question: str, choices: Optional[List[str]], ledger: 
     except Exception:
         return None
 
+    plan_block = ""
+    try:
+        from app.services.requirement_evidence import format_plan_for_prompt
+        plan_block = format_plan_for_prompt(max_items=4)
+    except Exception:
+        plan_block = ""
+
     ledger_lines = [f"- {k}: {v}" for k, v in ledger.items()]
     user_prompt = (
         "CANDIDATE FACT LEDGER:\n"
         + "\n".join(ledger_lines)
+        + (f"\n\n{plan_block}\n" if plan_block else "")
         + f"\n\nAPPLICATION QUESTION:\n{question}\n"
         + (f"\nOFFERED CHOICES (MUST pick exact string or set answerable=false):\n{json.dumps(choices)}\n" if choices else "\nOFFERED CHOICES: None (free-text field)\n")
     )
@@ -805,11 +889,20 @@ def solve_closed_world(
     ledger = build_fact_ledger(profile)
     raw = _call_closed_world_llm(question, clean_choices or None, ledger)
     if raw is None:
+        _record_tier2_event(question, clean_choices, "halted", reason="llm_unavailable_or_empty")
+        logger.info(f"[TIER2_QA] HALTED (llm_unavailable) for '{question[:80]}'")
         return None
 
     verified = _verify_llm_qa_response(raw, question, clean_choices or None, ledger)
     if verified is None:
         _bounded_put(_LLM_QA_CACHE, cache_key, None)
+        _record_tier2_event(
+            question,
+            clean_choices,
+            "halted",
+            reason=str(raw.get("reasoning") or ("unanswerable_from_ledger" if not raw.get("answerable") else "verification_rejected")),
+        )
+        logger.info(f"[TIER2_QA] HALTED (unanswerable/rejected) for '{question[:80]}'")
         return None
 
     _bounded_put(
@@ -823,8 +916,26 @@ def solve_closed_world(
         },
     )
     register_verified_qa(question, verified.answer, verified.citations, verified.tier, verified.reasoning)
+    _record_tier2_event(
+        question,
+        clean_choices,
+        "answered",
+        answer=verified.answer,
+        citations=verified.citations,
+        reason=verified.reasoning,
+    )
+    try:
+        from app.services.requirement_evidence import record_application_answer
+        record_application_answer(
+            question=question,
+            answer=verified.answer,
+            tier=verified.tier,
+            citations=verified.citations,
+        )
+    except Exception:
+        pass
     logger.info(
-        f"[CLOSED_WORLD_QA] Citation-verified answer for '{question[:60]}' -> '{verified.answer[:80]}' "
-        f"(tier={verified.tier}, citations={verified.citations})"
+        f"[TIER2_QA] ANSWERED '{question[:60]}' -> '{verified.answer[:80]}' "
+        f"(citations={verified.citations})"
     )
     return verified

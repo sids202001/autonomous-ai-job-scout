@@ -17,7 +17,7 @@ Instead of scraping third-party aggregators or firing unverified LLM guesses int
   <img src="https://img.shields.io/badge/Pre--Submit_Gate-Judge--Only_Review-7952B3?style=flat-square" alt="Pre-Submit Gate" />
   <img src="https://img.shields.io/badge/Open--Text-Fact--Grounded_Writer-FF6F00?style=flat-square" alt="Grounded Writer" />
   <img src="https://img.shields.io/badge/Retry_Hygiene-Max_2_Attempts-007ACC?style=flat-square" alt="Retry Hygiene" />
-  <img src="https://img.shields.io/badge/Tests-369_Passing-28A745?style=flat-square" alt="369 Tests" />
+  <img src="https://img.shields.io/badge/Tests-497_Passing-28A745?style=flat-square" alt="497 Tests" />
 </p>
 
 ---
@@ -233,7 +233,7 @@ AutoApply strictly honors portal security boundaries:
    DRY_RUN=false
    ```
 
-4. **Run the test suite** (369 tests):
+4. **Run the test suite** (497 tests):
    ```bash
    ./venv/bin/pytest -q
    ```
