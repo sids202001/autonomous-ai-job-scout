@@ -22,13 +22,27 @@ SPONSORSHIP_BAR_PATTERNS = [
     r"sponsorship\s+is\s+not\s+(?:available|offered|provided)",
     r"must\s+be\s+a\s+u\.?s\.?\s*citizen",
     r"u\.?s\.?\s*citizenship\s+(?:is\s+)?required",
-    r"active\s+(?:top\s+secret|secret|ts/sci)\s+(?:security\s+)?clearance\s+(?:is\s+)?required",
-    r"requires?\s+(?:an?\s+)?active\s+(?:u\.?s\.?\s*)?(?:government\s+)?security\s+clearance",
+    r"\bu\.?s\.?\s*citizens?\s+only\b|\bonly\s+u\.?s\.?\s*citizens?\b",
+    r"\bu\.?s\.?\s*person\s+(?:status\s+)?(?:is\s+)?required\b",
+    r"active\s+(?:top\s+secret|secret|ts\s*/\s*sci)\s+(?:security\s+)?clearance(?:\s+(?:is\s+)?required)?",
+    r"(?<!no\s)(?<!not\s)(?:top\s+secret|ts\s*/\s*sci|secret|dod|government\s+security)\s+(?:security\s+)?clearance\s+(?:is\s+)?(?:required|mandatory|needed)",
+    r"clearance\s*:\s*(?:active\s+|current\s+)?(?:top\s+secret|secret|ts\s*/\s*sci|\bts\b|dod|public\s+trust)",
+    r"(?:ability|eligible|eligibility)\s+to\s+obtain\s+(?:an?\s+)?(?:u\.?s\.?\s*)?(?:dod\s+)?(?:top\s+secret|secret|ts\s*/\s*sci|security)\s+clearance",
+    r"(?:must\s+(?:hold|have|possess|maintain)|requires?)\s+(?:an?\s+)?(?:active\s+|current\s+)?(?:u\.?s\.?\s*)?(?:dod\s+|government\s+)?(?:top\s+secret|secret|ts\s*/\s*sci|security)\s+clearance",
+    r"\bts\s*/\s*sci\b(?!\s*(?:is\s+)?not\s+required)",
+    r"\btop[\s-]secret\s+(?:security\s+)?clearance\b(?!\s*(?:is\s+)?not\s+required)",
     r"(?:do|does|will)\s+not\s+sponsor\s+(?:new\s+)?(?:initial\s+)?h-?1b",
     r"\bh-?1b\s+transfer\s+only\b",
     r"only\s+(?:support|sponsor|accept|consider)[^.\n]{0,60}\bh-?1b\s+transfer",
     r"(?:f-?1|opt|stem\s+opt)[^.\n]{0,140}\bnot\s+eligible\b",
 ]
+
+# Explicit negative-clearance phrases that indicate clearance is NOT required (avoid false positives)
+_CLEARANCE_NOT_REQUIRED_RE = re.compile(
+    r"\b(?:no\s+(?:security\s+|top\s+secret\s+|secret\s+)?clearance\s+(?:is\s+)?required|"
+    r"(?:security\s+)?clearance\s+(?:is\s+)?not\s+required|does\s+not\s+require\s+(?:a\s+)?(?:security\s+)?clearance)\b",
+    re.IGNORECASE,
+)
 
 OTHER_LANGUAGES = [
     "spanish", "french", "german", "mandarin", "cantonese", "chinese",
@@ -91,11 +105,13 @@ def evaluate_jd_eligibility(
         if isinstance(sc.get("languages_spoken"), list):
             spoken = {str(x).strip().lower() for x in sc["languages_spoken"] if str(x).strip()}
 
-    # 1. Sponsorship ineligibility
+    # 1. Sponsorship / citizenship / security clearance ineligibility
+    # Strip explicit "no clearance required" clauses before checking clearance patterns
+    sanitized_low = _CLEARANCE_NOT_REQUIRED_RE.sub(" ", combined_low)
     for pat in SPONSORSHIP_BAR_PATTERNS:
-        m = re.search(pat, combined_low, re.IGNORECASE)
+        m = re.search(pat, sanitized_low, re.IGNORECASE)
         if m:
-            return False, "JD_INELIGIBLE", f"Sponsorship/citizenship bar detected in JD: '{m.group(0)}'"
+            return False, "JD_INELIGIBLE", f"Sponsorship/citizenship/clearance bar detected in JD: '{m.group(0)}'"
 
     # 2. Language requirement not on file
     for lang in OTHER_LANGUAGES:
@@ -141,3 +157,29 @@ def evaluate_jd_eligibility(
                 return False, "JD_INELIGIBLE", f"Required license/certificate detected in JD: '{m.group(0)}' (not on candidate record)"
 
     return True, "ELIGIBLE", ""
+
+
+def evaluate_supervised_posting_eligibility(
+    title: str,
+    description: str = "",
+    profile: Optional[Dict[str, Any]] = None,
+) -> Tuple[bool, str, str]:
+    """
+    Unified eligibility gate for BOTH daemon and supervised batches (Item 4 + Item 5).
+    Enforces:
+      1. ExperienceGate (0-3 yrs cap; rejects senior/staff/principal titles regardless of parsed years)
+      2. JD Pre-Check (sponsorship, US citizenship, security clearance TS/SCI/Secret, language, grad window, license)
+    Returns (is_eligible, code, reason).
+    """
+    from app.services.experience_gate import ExperienceGate
+
+    exp_ok, exp_reason, _ = ExperienceGate.evaluate(title, description)
+    if not exp_ok:
+        code = exp_reason.split(":", 1)[0].strip() if ":" in exp_reason else "EXPERIENCE_INELIGIBLE"
+        return False, code, exp_reason
+
+    jd_ok, jd_code, jd_reason = evaluate_jd_eligibility(title, description, profile=profile)
+    if not jd_ok:
+        return False, jd_code, jd_reason
+
+    return True, "ELIGIBLE", exp_reason

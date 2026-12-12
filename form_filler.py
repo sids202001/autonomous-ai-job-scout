@@ -2879,7 +2879,11 @@ class DeterministicEngine:
             return "N/A"
 
         # --- Corporate Integrity, Government Employment & Government Official Checks (TOP PRIORITY) ---
-        if re.search(r"(government\s*(official|employment|service|job|agency|owned|entity|body|role|position)|worked\s*for.*government|employed.*government|civil\s*service|public\s*office|politically\s*exposed|public\s*official|prior.*government)", q, re.IGNORECASE):
+        # Guard against immigration sponsorship questions that mention "government agency" / "government records"
+        if (
+            re.search(r"(government\s*(official|employment|service|job|agency|owned|entity|body|role|position)|worked\s*for.*government|employed.*government|civil\s*service|public\s*office|politically\s*exposed|public\s*official|prior.*government)", q, re.IGNORECASE)
+            and not re.search(r"\b(?:sponsorship|visa|work\s*authorization|employment\s*eligibility|h-?1b|stem\s*opt)\b", q, re.IGNORECASE)
+        ):
             if choices:
                 return _pick([
                     "no, i am not a current or former government official",

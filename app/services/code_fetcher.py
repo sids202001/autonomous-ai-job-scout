@@ -43,30 +43,55 @@ CODE_PATTERNS = [
 
 def extract_code_from_email_body(body: str) -> Optional[str]:
     """
-    Extract verification code from plain text or HTML email body.
-    Returns cleaned string code (e.g. '123456'), or None if not found.
+    Extract verification/security code from plain text or HTML email body.
+    Handles Greenhouse's HTML `<h1>81609573</h1>` security code format as well as
+    standard 4-8 digit / alphanumeric verification codes.
+    Returns cleaned string code (e.g. '81609573' or '123456'), or None if not found.
     """
     if not body:
         return None
 
-    # First attempt: targeted regex patterns
-    for pattern in CODE_PATTERNS:
-        matches = re.findall(pattern, body, re.IGNORECASE | re.MULTILINE)
-        for match in matches:
-            code = match.replace("-", "").strip()
-            # Guard against false positives like years (1990-2030) or common timestamps
-            if len(code) == 4 and code.isdigit() and 1990 <= int(code) <= 2030:
-                continue
-            if 4 <= len(code) <= 8:
+    import html as _html
+
+    # Priority 0: Greenhouse HTML email format: "security code" + <h1>CODE</h1>
+    if re.search(r"security\s+code|greenhouse|verification\s+code", body, re.IGNORECASE):
+        h1_matches = re.findall(r"<h[12][^>]*>\s*([A-Za-z0-9]{6,10})\s*</h[12]>", body, re.IGNORECASE | re.DOTALL)
+        for hm in h1_matches:
+            code = hm.strip()
+            if any(ch.isdigit() for ch in code) and 6 <= len(code) <= 10:
                 return code
 
-    # Second attempt: check lines containing "code"
-    for line in body.splitlines():
-        line_clean = line.strip()
+    # Strip HTML tags preserving block line breaks so multi-line HTML emails parse cleanly
+    plain = _html.unescape(body)
+    plain = re.sub(r"(?is)<(?:style|script)[^>]*>.*?</(?:style|script)>", " ", plain)
+    plain = re.sub(r"(?i)</?(?:p|div|br|h[1-6]|li|tr|td)\b[^>]*>", "\n", plain)
+    plain = re.sub(r"<[^>]+>", " ", plain)
+
+    # First attempt: targeted regex patterns on cleaned text (and raw body)
+    for text_variant in (plain, body):
+        for pattern in CODE_PATTERNS:
+            matches = re.findall(pattern, text_variant, re.IGNORECASE | re.MULTILINE)
+            for match in matches:
+                code = match.replace("-", "").strip()
+                # Guard against false positives like years (1990-2030) or pure alpha words
+                if len(code) == 4 and code.isdigit() and 1990 <= int(code) <= 2030:
+                    continue
+                if not any(ch.isdigit() for ch in code):
+                    continue
+                if 4 <= len(code) <= 8:
+                    return code
+
+    # Second attempt: check standalone 6-8 char alphanumeric/numeric line immediately following "code" line
+    lines = [ln.strip() for ln in plain.splitlines() if ln.strip()]
+    for idx, line_clean in enumerate(lines):
         if "code" in line_clean.lower():
-            nums = re.findall(r'\b([0-9]{5,8})\b', line_clean)
+            nums = re.findall(r"\b([0-9]{5,8})\b", line_clean)
             if nums:
                 return nums[0]
+            if idx + 1 < len(lines):
+                nxt = lines[idx + 1].strip()
+                if re.fullmatch(r"[A-Za-z0-9]{6,10}", nxt) and any(ch.isdigit() for ch in nxt):
+                    return nxt
 
     return None
 
@@ -105,19 +130,38 @@ def _poll_code_via_imap(
     sender_hint: str = "",
     timeout: int = 180,
     poll_interval: int = 5,
-    failure_report: Optional[dict] = None
+    failure_report: Optional[dict] = None,
+    since_timestamp: Optional[float] = None,
 ) -> Optional[str]:
     """
-    Connect to Gmail IMAP via SSL using App Password, fetch unread emails, and extract code.
+    Connect to Gmail IMAP via SSL using App Password, fetch fresh verification emails, and extract code.
+    When `since_timestamp` is provided, strictly ignores emails whose Date header predates
+    `since_timestamp - 15s` so expired/stale codes from previous sessions are never reused.
     Reports the exact failure stage (connection, auth, mailbox_select, search, fetch, parse)
-    without leaking credentials.
+    without leaking credentials or raw codes.
     """
     import imaplib
     import email
+    from email.utils import parsedate_to_datetime
+    from datetime import datetime, timezone
 
     clean_password = password.replace(" ", "").strip()
     start_time = time.time()
     current_stage = "init"
+    hint_low = (sender_hint or "").strip().lower()
+    hint_tokens = [tok for tok in re.split(r"[^a-z0-9]+", hint_low) if len(tok) >= 3]
+
+    def _msg_epoch(msg_obj) -> Optional[float]:
+        raw_date = msg_obj.get("Date")
+        if not raw_date:
+            return None
+        try:
+            dt = parsedate_to_datetime(raw_date)
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            return dt.timestamp()
+        except Exception:
+            return None
 
     while (time.time() - start_time) < timeout:
         mail = None
@@ -128,29 +172,54 @@ def _poll_code_via_imap(
             current_stage = "auth"
             mail.login(user, clean_password)
 
-            current_stage = "mailbox_select"
-            mail.select("INBOX")
+            for box in ("INBOX", '"[Gmail]/All Mail"'):
+                current_stage = "mailbox_select"
+                sel_res = mail.select(box, readonly=True) if since_timestamp else mail.select(box)
+                if isinstance(sel_res, tuple) and len(sel_res) >= 1 and sel_res[0] != "OK":
+                    continue
 
-            current_stage = "search"
-            search_criteria = 'UNSEEN'
-            if sender_hint:
-                search_criteria = f'(UNSEEN FROM "{sender_hint}")'
+                current_stage = "search"
+                # Prefer today's messages when since_timestamp is set (catches even if another client marked read)
+                if since_timestamp:
+                    since_day = datetime.fromtimestamp(max(0, since_timestamp - 86400), tz=timezone.utc).strftime("%d-%b-%Y")
+                    status, data = mail.search(None, f'(SINCE {since_day})')
+                else:
+                    search_criteria = f'(UNSEEN FROM "{sender_hint}")' if sender_hint else 'UNSEEN'
+                    status, data = mail.search(None, search_criteria)
+                    if status != "OK" or not data or not data[0]:
+                        status, data = mail.search(None, 'UNSEEN')
 
-            status, data = mail.search(None, search_criteria)
-            if status != "OK" or not data or not data[0]:
-                # Fallback to general unread if sender filter is too strict
-                status, data = mail.search(None, 'UNSEEN')
-
-            if status == "OK" and data and data[0]:
-                current_stage = "fetch"
-                email_ids = data[0].split()
-                # Check latest 3 unread messages
-                for e_id in reversed(email_ids[-3:]):
-                    res, msg_data = mail.fetch(e_id, "(RFC822)")
-                    if res == "OK":
+                if status == "OK" and data and data[0]:
+                    current_stage = "fetch"
+                    email_ids = data[0].split()
+                    # Check newest 12 messages (newest first)
+                    for e_id in reversed(email_ids[-12:]):
+                        res, msg_data = mail.fetch(e_id, "(BODY.PEEK[])")
+                        if res != "OK" or not msg_data or not isinstance(msg_data[0], tuple):
+                            continue
                         current_stage = "parse"
                         raw_email = msg_data[0][1]
                         msg = email.message_from_bytes(raw_email)
+
+                        # Strict freshness check when since_timestamp is set
+                        if since_timestamp:
+                            m_ts = _msg_epoch(msg)
+                            if m_ts is not None and m_ts < (since_timestamp - 15.0):
+                                continue
+
+                        subj = str(msg.get("Subject") or "")
+                        frm = str(msg.get("From") or "")
+                        hdr_blob = f"{frm} {subj}".lower()
+
+                        # If sender_hint is given (e.g. company name or greenhouse), require relevance
+                        if hint_tokens:
+                            is_gh_sec = ("greenhouse" in hdr_blob and "security code" in hdr_blob)
+                            matches_hint = any(tok in hdr_blob for tok in hint_tokens)
+                            is_generic_code = any(k in hdr_blob for k in ("verification code", "security code", "one-time", "passcode"))
+                            if not (matches_hint or (is_gh_sec and not any(other in subj.lower() for other in ("stripe",)))):
+                                if not (is_generic_code and not since_timestamp):
+                                    continue
+
                         body_parts = []
                         if msg.is_multipart():
                             for part in msg.walk():
@@ -165,6 +234,11 @@ def _poll_code_via_imap(
                                 body_parts.append(payload.decode("utf-8", errors="ignore"))
 
                         full_body = "\n".join(body_parts)
+                        # Verify company hint inside subject or body when Greenhouse security code email
+                        if hint_tokens and since_timestamp:
+                            if not any(tok in (hdr_blob + " " + full_body.lower()) for tok in hint_tokens):
+                                continue
+
                         code = extract_code_from_email_body(full_body)
                         if code:
                             logger.info("Successfully retrieved verification code via IMAP: [REDACTED]")
@@ -287,7 +361,8 @@ async def wait_for_verification_code(
                 password=settings.GMAIL_APP_PASSWORD,
                 sender_hint=sender_hint,
                 timeout=timeout,
-                poll_interval=poll_interval
+                poll_interval=poll_interval,
+                since_timestamp=since_timestamp,
             )
         )
         if code:
@@ -356,3 +431,260 @@ async def wait_for_verification_code(
     logger.warning(f"Verification code polling timed out after {timeout}s for {portal}.")
     await send_telegram_code_request(portal, f"Polling timed out after {timeout}s")
     return None
+
+
+# ============================================================================
+# Greenhouse Email Security-Code Gate Completion (Bounded: 1 Fetch / Attempt)
+# ============================================================================
+
+_GH_CODE_INPUT_SELECTORS = [
+    'input[id^="security-input-"]',
+    'input[id*="security-input" i]',
+    'input[name*="security_code" i]',
+    'input[id*="security_code" i]',
+    'input[id*="security-code" i]',
+    'input[name*="verification_code" i]',
+    'input[name*="verificationCode" i]',
+    'input[autocomplete="one-time-code"]',
+    'input[placeholder*="security code" i]',
+    'input[aria-label*="security code" i]',
+    'input[aria-label*="verification code" i]',
+]
+
+_GH_CODE_TEXT_INDICATORS = (
+    "enter the security code",
+    "security code into the",
+    "security code sent to",
+    "security code to your email",
+    "sent a security code",
+    "we sent a verification code",
+    "enter the verification code",
+    "check your email for a security code",
+    "check your email for a code",
+    "copy and paste this code",
+    "security code field",
+    "enter security code",
+    "email verification code",
+)
+
+_GH_EXPIRED_CODE_INDICATORS = (
+    "code has expired",
+    "security code has expired",
+    "verification code has expired",
+    "code is expired",
+    "expired security code",
+    "invalid security code",
+    "security code is invalid",
+    "incorrect security code",
+    "invalid verification code",
+    "code is invalid",
+    "code is incorrect",
+)
+
+
+async def detect_greenhouse_email_code_gate(page) -> tuple[bool, str]:
+    """
+    Detect whether a Greenhouse (or ATS) page is presenting the email security-code
+    verification step (distinct from CAPTCHA).
+    Returns (is_present, detail_reason).
+    """
+    # 1. Check dedicated security-code input selectors
+    for sel in _GH_CODE_INPUT_SELECTORS:
+        try:
+            loc = page.locator(sel)
+            cnt = await loc.count()
+            if cnt > 0 and await loc.first.is_visible():
+                return True, f"selector:{sel} (count={cnt})"
+        except Exception:
+            continue
+
+    # 2. Check page visible text + multi-box OTP inputs (6 or 8 single-char inputs)
+    try:
+        body_text = (await page.evaluate("() => (document.body ? document.body.innerText : '')") or "").lower()
+    except Exception:
+        body_text = ""
+
+    for ind in _GH_CODE_TEXT_INDICATORS:
+        if ind in body_text:
+            return True, f"text:{ind}"
+
+    try:
+        otp_boxes = page.locator('input[maxlength="1"]:visible')
+        otp_cnt = await otp_boxes.count()
+        if otp_cnt in (6, 8) and ("code" in body_text or "email" in body_text or "verify" in body_text):
+            return True, f"otp_boxes:{otp_cnt}"
+    except Exception:
+        pass
+
+    return False, ""
+
+
+async def complete_greenhouse_email_code(
+    page,
+    company: str,
+    submit_timestamp: float,
+    timeout: int = 90,
+    poll_interval: int = 4,
+    code_fetcher_fn=None,
+) -> dict:
+    """
+    Complete Greenhouse's post-submit email security-code verification step.
+
+    Bounded contract:
+    - Executes AT MOST ONE Gmail code fetch per application attempt (`fetch_count <= 1`).
+    - NEVER loops or retries code entry on an expired/invalid code — if the code is
+      rejected/expired, returns `status='EXPIRED_SECURITY_CODE'` with `needs_fresh_attempt=True`
+      so the caller performs at most one fresh application attempt rather than repeated code entry.
+    - Verification completion ONLY; never touches CAPTCHA widgets.
+    """
+    is_gate, gate_reason = await detect_greenhouse_email_code_gate(page)
+    if not is_gate:
+        return {
+            "triggered": False,
+            "completed": False,
+            "status": "NOT_PRESENT",
+            "fetch_count": 0,
+            "needs_fresh_attempt": False,
+            "reason": "",
+        }
+
+    logger.info(
+        f"[GH_EMAIL_CODE] Security-code gate detected for {company} ({gate_reason}). "
+        "Performing single bounded Gmail code fetch..."
+    )
+
+    # Single bounded fetch (never loops!)
+    fetcher = code_fetcher_fn or wait_for_verification_code
+    code: Optional[str] = None
+    try:
+        code = await fetcher(
+            sender_hint=company,
+            portal="Greenhouse",
+            timeout=timeout,
+            poll_interval=poll_interval,
+            since_timestamp=int(submit_timestamp),
+        )
+    except TypeError:
+        # Support simplified mock callables in tests
+        code = await fetcher(sender_hint=company, portal="Greenhouse", timeout=timeout)
+    except Exception as e:
+        logger.error(f"[GH_EMAIL_CODE] Code fetch error for {company}: {e}")
+        return {
+            "triggered": True,
+            "completed": False,
+            "status": "CODE_FETCH_ERROR",
+            "fetch_count": 1,
+            "needs_fresh_attempt": False,
+            "reason": f"Gmail fetch error: {type(e).__name__}",
+        }
+
+    if not code:
+        return {
+            "triggered": True,
+            "completed": False,
+            "status": "CODE_TIMEOUT",
+            "fetch_count": 1,
+            "needs_fresh_attempt": False,
+            "reason": f"No fresh security code arrived in Gmail within {timeout}s",
+        }
+
+    clean_code = re.sub(r"[^A-Za-z0-9]", "", str(code).strip())
+    logger.info(f"[GH_EMAIL_CODE] Fresh code retrieved for {company} (len={len(clean_code)}, code=[REDACTED]). Entering...")
+
+    code_filled = False
+    # Strategy 1: Split single-character boxes (Greenhouse Remix renders 8 boxes: #security-input-0..7)
+    try:
+        split_boxes = page.locator('input[id^="security-input-"]:visible')
+        cnt = await split_boxes.count()
+        if cnt == 0:
+            split_boxes = page.locator('input[maxlength="1"]:visible')
+            cnt = await split_boxes.count()
+        if cnt >= len(clean_code) and cnt in (6, 8):
+            for idx, ch in enumerate(clean_code):
+                box = split_boxes.nth(idx)
+                await box.click(timeout=2000)
+                await box.fill("")
+                await box.press_sequentially(ch, delay=60)
+                await asyncio.sleep(0.06)
+            code_filled = True
+    except Exception as e:
+        logger.debug(f"[GH_EMAIL_CODE] Split-box entry notice: {e}")
+
+    # Strategy 2: Single security-code input field
+    if not code_filled:
+        for sel in _GH_CODE_INPUT_SELECTORS + ['input[type="text"]:visible', 'input[type="number"]:visible']:
+            try:
+                el = page.locator(sel).first
+                if await el.count() > 0 and await el.is_visible():
+                    await el.click(timeout=2000)
+                    await el.fill("")
+                    await el.press_sequentially(clean_code, delay=70)
+                    code_filled = True
+                    break
+            except Exception:
+                continue
+
+    if not code_filled:
+        return {
+            "triggered": True,
+            "completed": False,
+            "status": "CODE_INPUT_NOT_FOUND",
+            "fetch_count": 1,
+            "needs_fresh_attempt": False,
+            "reason": "Security code retrieved from Gmail, but input box could not be filled",
+        }
+
+    await asyncio.sleep(0.8)
+
+    # Click Submit / Verify ONCE (bounded — never loop on expired/invalid code)
+    submitted = False
+    for btn_sel in (
+        'button[type="submit"]:visible',
+        'input[type="submit"]:visible',
+        'button:has-text("Submit application"):visible',
+        'button:has-text("Submit Application"):visible',
+        'button:has-text("Verify"):visible',
+        'button:has-text("Confirm"):visible',
+        'button:has-text("Submit code"):visible',
+        'button:has-text("Continue"):visible',
+    ):
+        try:
+            btn = page.locator(btn_sel).first
+            if await btn.count() > 0 and await btn.is_visible():
+                await btn.click(timeout=4000)
+                submitted = True
+                break
+        except Exception:
+            continue
+
+    await asyncio.sleep(4.5)
+
+    # Check if Greenhouse rejected the code as expired or invalid (NO retry loop!)
+    try:
+        post_text = (await page.evaluate("() => (document.body ? document.body.innerText : '')") or "").lower()
+    except Exception:
+        post_text = ""
+
+    for exp_ind in _GH_EXPIRED_CODE_INDICATORS:
+        if exp_ind in post_text:
+            logger.warning(
+                f"[GH_EMAIL_CODE] Security code rejected/expired for {company} ('{exp_ind}'). "
+                "Stopping attempt per bounded policy (no repeated code entry; requires fresh attempt)."
+            )
+            return {
+                "triggered": True,
+                "completed": False,
+                "status": "EXPIRED_SECURITY_CODE",
+                "fetch_count": 1,
+                "needs_fresh_attempt": True,
+                "reason": f"Security code rejected ('{exp_ind}'); bounded single-fetch policy forbids retry loop",
+            }
+
+    return {
+        "triggered": True,
+        "completed": submitted,
+        "status": "CODE_SUBMITTED" if submitted else "CODE_ENTERED_NO_SUBMIT_BTN",
+        "fetch_count": 1,
+        "needs_fresh_attempt": False,
+        "reason": "Fresh Gmail security code entered and submitted (single bounded fetch)",
+    }

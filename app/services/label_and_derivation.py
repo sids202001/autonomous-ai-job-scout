@@ -510,8 +510,10 @@ def derive_answer_from_records(
         )
     )
     # Avoid hijacking Yes/No questions like "Have you graduated from university?"
+    # (but NEVER treat "What year did you graduate from ...?" or "When did you graduate?" as Yes/No!)
     is_yesno_grad = bool(
         re.search(r"\b(?:have\s+you\s+graduated|did\s+you\s+graduate\s+from|are\s+you\s+graduating)\b", q_low)
+        and not re.search(r"\b(?:what\s+(?:year|month|date)|which\s+year|when)\b", q_low)
         and (
             not clean_choices
             or (
@@ -1177,6 +1179,34 @@ def classify_canonical_question(
         ans = _yn(False, clean_choices or None)
         if ans:
             return DerivedResolution("relocation_willingness", ans, ["profile.preferences.require_relocation_assistance"], "can relocate at own expense -> No")
+
+    # Standalone "Address" / "Home Address" / "Street Address" -> canonical street address from profile.json
+    pi_dict = prof.get("personal_info") or {}
+    if re.fullmatch(r"(?:(?:home|street|mailing|residential|physical|current)\s+)?address(?:\s*line\s*1)?", q_low):
+        addr = str(pi_dict.get("home_address") or pi_dict.get("address") or "").strip()
+        if addr:
+            return DerivedResolution(
+                canonical_class="home_address",
+                answer=addr,
+                citations=["profile.personal_info.address"],
+                derivation=f"canonical home address -> {addr}",
+            )
+
+    # Intended work location ("From where do you intend to work?" / "Where will you be working from?")
+    if re.search(
+        r"\b(?:from\s+where\s+do\s+you\s+intend\s+to\s+work|where\s+do\s+you\s+intend\s+to\s+work|"
+        r"where\s+will\s+you\s+be\s+working\s+from|where\s+do\s+you\s+plan\s+to\s+work\s+from)\b",
+        q_low,
+    ):
+        loc_val = str(pi_dict.get("location") or "Washington, District of Columbia, United States").strip()
+        ans = _pick_choice_exact_or_best(["Washington, DC", "District of Columbia", "United States", loc_val], clean_choices) if clean_choices else loc_val
+        if ans:
+            return DerivedResolution(
+                canonical_class="current_location",
+                answer=ans,
+                citations=["profile.personal_info.location", "profile.relocation_willing"],
+                derivation=f"intended work location from canonical profile -> {ans}",
+            )
 
     # Compound commuting distance OR open to relocation (e.g. Snowflake!)
     if re.search(r"\b(?:commut(?:e|ing)\s+distance|within\s+\d+\s+miles|reside\s+near)\b", q_low) and re.search(r"\b(?:or\s+.*relocat(?:e|ing|ion)|(?:open|willing|able|intend)\s+to\s+relocat(?:e|ing|ion))\b", q_low):

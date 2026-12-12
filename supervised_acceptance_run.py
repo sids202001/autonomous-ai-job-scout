@@ -34,6 +34,8 @@ from form_filler import (
 )
 from app.services.profile_verifier import run_startup_self_check
 from app.services.form_guards import FormHaltException
+from app.services.jd_precheck import evaluate_supervised_posting_eligibility
+from app.services.requirement_evidence import fetch_ats_jd_from_url
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(message)s")
 logger = logging.getLogger("acceptance_runner")
@@ -69,9 +71,28 @@ TEST_POSTINGS = [
 async def run_single_acceptance(pw, browser, posting: dict) -> dict:
     ats = posting["ats"]
     company = posting["company"]
+    title = posting.get("title", "")
     url = posting["url"]
     portal = detect_portal(url)
     logger.info(f"--- Starting Acceptance Run for {company} ({ats}) on {url} ---")
+
+    # Enforce identical daemon eligibility gate (ExperienceGate 0-3 yrs / no senior-staff-principal + JD clearance/sponsorship precheck)
+    jd_title, jd_desc = fetch_ats_jd_from_url(url)
+    eff_title = title or jd_title
+    elig_ok, elig_code, elig_reason = evaluate_supervised_posting_eligibility(eff_title, jd_desc, profile=load_profile())
+    if not elig_ok:
+        logger.warning(f"[SUPERVISED_ELIGIBILITY_BLOCK] {company} — '{eff_title}': [{elig_code}] {elig_reason}")
+        return {
+            "ats": ats,
+            "company": company,
+            "title": eff_title,
+            "url": url,
+            "screenshot": None,
+            "checks": {},
+            "status": elig_code,
+            "halt_code": elig_code,
+            "halt_message": elig_reason,
+        }
 
     context = await browser.new_context(
         viewport={"width": 1440, "height": 900},

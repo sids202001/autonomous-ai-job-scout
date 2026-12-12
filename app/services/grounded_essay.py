@@ -491,7 +491,76 @@ BANNED_PHRASES = [
     r"\bvisionary\b",
     r"\bdeeply\s+resonat",
     r"\bstrongly\s+believe\b",
+    # Template-language clichés (Item 7)
+    r"\bexcited\s+to\s+leverage\b",
+    r"\bpassionate\s+about\s+(?:utilizing|leveraging)\b",
+    r"\bdynamic\s+team\s+player\b",
+    r"\bresults[\s-]driven\b",
+    r"\bself[\s-]starter\b",
+    r"\bproven\s+track\s+record\b",
+    r"\bhit\s+the\s+ground\s+running\b",
+    r"\bsynergy\b",
+    r"\bthink\s+outside\s+the\s+box\b",
+    r"\bdetail[\s-]oriented\s+team\s+player\b",
+    r"\beager\s+to\s+contribute\s+my\s+skills\b",
+    r"\bleverage\s+my\s+(?:expertise|skills|background)\b",
+    r"\butilize\s+my\s+(?:expertise|skills|background)\b",
+    r"\buniquely\s+positioned\b",
+    r"\bmake\s+a\s+meaningful\s+impact\b",
+    r"\baligns?\s+seamlessly\b",
+    r"\bbring\s+value\s+to\s+your\s+team\b",
 ]
+
+
+def check_template_language(text: str, question: str = "") -> List[str]:
+    """
+    Detect banned corporate template clichés and buzzword-stuffing / skill-list dumps.
+    Enforced in both `verify_grounded_essay` and `presubmit_review`.
+    """
+    errs: List[str] = []
+    txt = (text or "").strip()
+    if not txt:
+        return errs
+    for pat in BANNED_PHRASES:
+        m = re.search(pat, txt, re.IGNORECASE)
+        if m:
+            errs.append(f"Template/banned phrase detected: '{m.group(0)}'")
+    # Detect buzzword-stuffing / skill-list dumps (7+ comma-separated items in a single sentence
+    # when the question is NOT explicitly asking to list skills/technologies)
+    q_low = (question or "").lower()
+    asks_for_list = bool(re.search(r"\b(?:list|which\s+(?:languages|tools|technologies|frameworks)|tech\s+stack)\b", q_low))
+    sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", txt) if s.strip()]
+    if not asks_for_list:
+        for sent in sents:
+            # Ignore a trailing "(Tech: ...)" summary tag when checking whether the prose itself is a skill-list dump
+            prose_part = re.sub(r"\(\s*tech\s*:[^)]*\)", "", sent, flags=re.IGNORECASE).strip()
+            comma_parts = [p.strip() for p in prose_part.split(",") if p.strip()]
+            # Flag chains of 6+ 1-2 word tech/buzzword tokens (e.g. "Python, SQL, Java, C++, TypeScript, React, Docker, AWS")
+            if len(comma_parts) >= 7 and sum(1 for p in comma_parts if len(p.split()) <= 2) >= 6:
+                errs.append(f"Buzzword-stuffing / skill-list dump detected in sentence: '{sent[:80]}...'")
+                break
+    # Guard against third-person self-reference in a first-person application essay
+    if re.search(r"\b(?:after\s+finishing\s+his|he\s+(?:spent|built|builds|developed|focuses|graduated|holds|shipped))\b", txt, re.IGNORECASE):
+        errs.append("Third-person voice detected (must be written in first person: I/my)")
+    # Guard against robotic repeated sentence openers ("I built ... I built ...")
+    if len(sents) >= 2:
+        openers = [" ".join(re.findall(r"[a-z]+", s.lower())[:2]) for s in sents]
+        for idx in range(len(openers) - 1):
+            if openers[idx] and openers[idx] == openers[idx + 1] and openers[idx] in ("i built", "i also", "i developed", "i created", "i designed"):
+                errs.append(f"Repetitive sentence opener '{openers[idx]}' in consecutive sentences — vary phrasing and frame as a story")
+                break
+    # Guard against verbatim phrase duplication across sentences in the same answer
+    if len(sents) >= 2:
+        seen_ngrams: Set[str] = set()
+        for sent in sents:
+            wds = re.findall(r"[a-z0-9]+", sent.lower())
+            sent_ngrams = {" ".join(wds[i : i + 8]) for i in range(max(0, len(wds) - 7))}
+            dup = sent_ngrams & seen_ngrams
+            if dup:
+                errs.append(f"Redundant verbatim clause repeated across sentences: '{next(iter(dup))}'")
+                break
+            seen_ngrams |= sent_ngrams
+    return errs
 
 # Skills / technologies the candidate DOES NOT HAVE in profile.json / resume / GitHub / portfolio.
 UNOWNED_TECH_TERMS = [
@@ -639,19 +708,43 @@ def _norm_url(u: str) -> str:
 
 
 def ensure_context_for_url(url: str, page_text: str = "") -> Optional[Dict[str, Any]]:
-    """Keep daemon-provided context if it matches `url`, else derive context from URL + page text."""
+    """Keep daemon-provided context if it matches `url`, else derive context from URL + page text + ATS API."""
     ctx = get_application_context()
+    eff_title = ""
+    eff_jd = page_text or ""
+    if len(eff_jd) < 200 and (url or "").startswith(("http://", "https://")):
+        try:
+            from app.services.requirement_evidence import fetch_ats_jd_from_url
+            f_title, f_jd = fetch_ats_jd_from_url(url)
+            if f_jd and len(f_jd) > len(eff_jd):
+                eff_jd = f_jd
+            if f_title:
+                eff_title = f_title
+        except Exception:
+            pass
     if ctx and url and (_norm_url(ctx.get("url", "")) == _norm_url(url) or (ctx.get("url") and ctx["url"] == url)):
-        if page_text and len(page_text) > len(ctx.get("jd_text") or ""):
-            ctx = dict(ctx, page_text=page_text)
-            _CTX.set(ctx)
-            with _LOCK:
-                _GLOBAL_CTX.update(ctx)
+        updated = False
+        new_ctx = dict(ctx)
+        if eff_jd and len(eff_jd) > len(new_ctx.get("jd_text") or ""):
+            new_ctx["jd_text"] = eff_jd
+            updated = True
+        if eff_title and not new_ctx.get("title"):
+            new_ctx["title"] = eff_title
+            updated = True
+        if updated:
+            return set_application_context(
+                company=new_ctx.get("company", ""),
+                title=new_ctx.get("title", ""),
+                url=new_ctx.get("url", url),
+                jd_text=new_ctx.get("jd_text", ""),
+                about_text=new_ctx.get("about_text", ""),
+                about_source=new_ctx.get("about_source", ""),
+            )
         return ctx
     slug = company_from_url(url)
     if not slug:
         return ctx
-    return set_application_context(company=slug, url=url, jd_text=page_text or "")
+    return set_application_context(company=slug, title=eff_title, url=url, jd_text=eff_jd)
 
 
 # ============================================================================
@@ -884,6 +977,7 @@ def requires_company_grounding(question: str) -> bool:
     return bool(
         re.search(
             r"\b(why\s+this\s+(?:role|position|company|opportunity)|"
+            r"why\s+are\s+you\s+interested\s+in\s+(?:working\s+here|this\s+role|this\s+position|this\s+company|joining|our\s+team)|"
             r"why\s+are\s+you\s+(?:a\s+)?(?:good|great|strong)\s+fit|"
             r"good\s+fit\s+for\s+(?:this|the)\s+(?:role|position|team|company)|"
             r"what\s+makes\s+you\s+a\s+(?:good|great|strong)\s+(?:fit|candidate)|"
@@ -922,7 +1016,7 @@ _OPEN_TEXT_PATTERNS = [
     r"\b(?:bug|issue|incident)\s+(?:you|that\s+you)\s+(?:fixed|debugged|resolved|solved|troubleshot)\b",
     r"\bgreatest\s+(?:[\w\s]{0,20})?(?:accomplishment|achievement|strength)\b",
     # General bio / summary / cover letter
-    r"\btell\s+us\s+about\s+yourself\b",
+    r"\btell\s+(?:us|me)\s+about\s+yourself\b",
     r"\bsummary\s+of\s+(?:your\s+)?qualifications\b",
     r"\bcover\s+(?:letter|note)\b",
     r"\bnote\s+to\s+(?:the\s+)?hiring\b",
@@ -1357,7 +1451,7 @@ def rank_candidate_facts_for_question(
     q_norm = _norm_text(question)
     jd_corpus = _norm_text(((sources or {}).get("jd_text") or "") + "\n" + ((sources or {}).get("about_text") or ""))
 
-    is_bug_q = bool(re.search(r"\b(bug|debug|debugged|debugging|incident|race\s+condition|failure|outage|troubleshoot|fix|fixed)\b", q_norm))
+    is_bug_q = bool(re.search(r"\b(bug|debug|debugged|debugging|incident|race\s+condition|failure|outage|troubleshoot|fix|fixed|problem|challenge|challenging|obstacle)\b", q_norm))
     is_proj_q = bool(
         re.search(
             r"\b(project|proudest|proud|accomplishment|achievement|system\s+you\s+built|"
@@ -1373,7 +1467,8 @@ def rank_candidate_facts_for_question(
         "describe", "tell", "explain", "share", "walk", "give", "example", "experience", "background",
         "expertise", "working", "worked", "proficient", "proficiency", "knowledge", "familiarity",
         "project", "proud", "proudest", "challenging", "difficult", "complex", "technical", "accomplishment",
-        "achievement", "bug", "fixed", "debugged", "solved", "resolved", "time", "situation", "role",
+        "achievement", "bug", "fixed", "debugged", "solved", "resolved", "problem", "challenge", "obstacle",
+        "time", "situation", "role",
         "position", "company", "good", "strong", "fit", "candidate", "interested", "joining", "why",
         "sentences", "sentence", "briefly", "please", "area", "skill", "tool", "most", "impressive",
         "thing", "built", "build", "does", "hard", "about", "what", "whats", "youve",
@@ -1392,10 +1487,10 @@ def rank_candidate_facts_for_question(
         jd_weight = 3 if (is_proj_q and fid.startswith("PROJ_")) else 1
         score = len(set(matched_q_topics)) * 6 + len(set(matched_jd_tags)) * jd_weight
         kinds = set(f.get("kinds", []))
-        if is_bug_q and "bug" in kinds:
-            score += 8
+        if is_bug_q and ("bug" in kinds or "challenge" in kinds):
+            score += 10 if "bug" in kinds else 6
         if is_proj_q and "project" in kinds:
-            score += 10 if fid.startswith("PROJ_") else 6
+            score += 18 if fid.startswith("PROJ_") else 4
         if is_fit_q and "experience" in kinds:
             score += 4
 
@@ -1528,8 +1623,8 @@ def verify_grounded_essay(
     min_s, max_s = _requested_sentence_bounds(question)
     if not (min_s <= len(sentences) <= max_s):
         errors.append(f"Answer must be {min_s}-{max_s} sentences (got {len(sentences)})")
-    if len(answer or "") < 45 or len(answer or "") > 1100:
-        errors.append(f"Answer length ({len(answer or '')} chars) out of bounds [45, 1100]")
+    if len(answer or "") < 45 or len(answer or "") > 1250:
+        errors.append(f"Answer length ({len(answer or '')} chars) out of bounds [45, 1250]")
 
     # No-stub & multi-part coverage check (P1.10)
     if question:
@@ -1538,10 +1633,9 @@ def verify_grounded_essay(
             if ce not in errors:
                 errors.append(ce)
 
-    for pat in BANNED_PHRASES:
-        m = re.search(pat, answer or "", re.IGNORECASE)
-        if m:
-            errors.append(f"Generic praise / banned phrase: '{m.group(0)}'")
+    for tmpl_err in check_template_language(answer or "", question=question):
+        if tmpl_err not in errors:
+            errors.append(tmpl_err)
 
     m_bp = COMPANY_BOILERPLATE_RE.search(answer or "")
     if m_bp:
@@ -1742,16 +1836,25 @@ def compose_deterministic_grounded_essay(
 
     # Case 1: Candidate experience / skill / project / bug / challenge question (does not require company quotes)
     if not need_company:
+        def _vary_opener(text: str, idx: int) -> str:
+            if idx == 1 and re.match(r"^I built\b", text):
+                text = re.sub(r"^I built\b", "Separately, I developed", text, count=1)
+            elif idx == 2 and re.match(r"^I built\b", text):
+                text = re.sub(r"^I built\b", "On another project, I created", text, count=1)
+            if idx >= 1 and "amazon web services" in fact1_text.lower():
+                text = re.sub(r"^At Amazon Web Services\s*\([^)]+\),\s*", "During that same AWS tenure, " if idx == 1 else "Alongside that work at AWS, ", text)
+            return text
+
         s1 = fact1_text + "."
         if top2_id != top1_id:
-            s2 = fact2_text + "."
+            s2 = _vary_opener(fact2_text, 1) + "."
             claims = [
                 {"sentence": s1, "candidate_fact_ids": [top1_id], "company_quotes": []},
                 {"sentence": s2, "candidate_fact_ids": [top2_id], "company_quotes": []},
             ]
             if max_s >= 3 and len(ranked_facts) > 2:
                 top3_id = ranked_facts[2][0]
-                s3 = CANDIDATE_FACTS[top3_id]["text"].rstrip(".") + "."
+                s3 = _vary_opener(CANDIDATE_FACTS[top3_id]["text"].rstrip("."), 2) + "."
                 claims.append({"sentence": s3, "candidate_fact_ids": [top3_id], "company_quotes": []})
         else:
             s2 = CANDIDATE_FACTS["EDU"]["text"].rstrip(".") + "."
@@ -1788,31 +1891,34 @@ def compose_deterministic_grounded_essay(
     if max_s <= 2:
         # 2-sentence answer (e.g., "In one or two sentences, why Kira and why this role?")
         s1 = f"{about_clean}."
+        jd_suffix = f" ({jd_clean})" if jd_clean and jd_clean.lower() != about_clean.lower() else ""
         if top2_id != top1_id:
-            s2 = f"{fact1_text}, and {fact2_text[0].lower() + fact2_text[1:]}, which directly applies to {company}'s work ({jd_clean})."
+            s2 = f"{fact1_text}, and {fact2_text[0].lower() + fact2_text[1:]}, which directly applies to {company}'s work{jd_suffix}."
             fids = [top1_id, top2_id]
         else:
-            s2 = f"{fact1_text}, which directly applies to {company}'s work ({jd_clean})."
+            s2 = f"{fact1_text}, which directly applies to {company}'s work{jd_suffix}."
             fids = [top1_id]
         claims = [
             {"sentence": s1, "candidate_fact_ids": [], "company_quotes": [q1]},
-            {"sentence": s2, "candidate_fact_ids": fids, "company_quotes": [q2]},
+            {"sentence": s2, "candidate_fact_ids": fids, "company_quotes": [q2] if jd_suffix else []},
         ]
     else:
         s1 = f"{about_clean}."
         s2 = f"{fact1_text}, which directly supports {company}'s work across {shared_str}."
+        jd_suffix = f" ({jd_clean})" if jd_clean and jd_clean.lower() != about_clean.lower() else ""
         if top2_id != top1_id:
-            s3 = f"{fact2_text}, and I can apply that background in {shared_str} to {company}'s role ({jd_clean})."
+            f2_v = re.sub(r"^I built\b", "Separately, I developed", fact2_text, count=1) if re.match(r"^I built\b", fact1_text) else fact2_text
+            s3 = f"{f2_v}, and I can apply that background in {shared_str} to {company}'s role{jd_suffix}."
             claims = [
                 {"sentence": s1, "candidate_fact_ids": [], "company_quotes": [q1]},
                 {"sentence": s2, "candidate_fact_ids": [top1_id], "company_quotes": []},
-                {"sentence": s3, "candidate_fact_ids": [top2_id], "company_quotes": [q2]},
+                {"sentence": s3, "candidate_fact_ids": [top2_id], "company_quotes": [q2] if jd_suffix else []},
             ]
         else:
             claims = [
                 {"sentence": s1, "candidate_fact_ids": [], "company_quotes": [q1]},
-                {"sentence": f"{fact1_text}, which directly applies to {company}'s role ({jd_clean}).",
-                 "candidate_fact_ids": [top1_id], "company_quotes": [q2]},
+                {"sentence": f"{fact1_text}, which directly applies to {company}'s role{jd_suffix}.",
+                 "candidate_fact_ids": [top1_id], "company_quotes": [q2] if jd_suffix else []},
             ]
 
     answer = " ".join(c["sentence"] for c in claims)
@@ -1823,26 +1929,86 @@ def compose_deterministic_grounded_essay(
     return None
 
 
+def _classify_essay_angle(question: str) -> str:
+    """Classify the essay question type so each answer uses a distinct, natural story structure."""
+    q = _clean_label(question).lower()
+    if re.search(r"\btell\s+(?:us|me)\s+about\s+yourself\b", q):
+        return "about_yourself"
+    if re.search(r"\b(?:challenging|difficult|complex|hardest|toughest)\s+(?:technical\s+)?(?:problem|bug|issue|challenge|incident)\b|\bbug\s+(?:you|that\s+you)\s+(?:fixed|solved|debugged)\b", q):
+        return "technical_problem"
+    if re.search(r"\b(?:project|something|system|tool|application)\s+(?:you(?:'ve|\s+have)?\s+built|you\s+built|you\s+are\s+proud)\b|\bdescribe\s+a\s+project\b", q):
+        return "project_built"
+    if re.search(r"\b(?:good|great|strong)\s+(?:fit|candidate)\b|\bwhy\s+should\s+we\s+hire\b", q):
+        return "good_fit"
+    if is_why_company_question(question) or re.search(r"\bwhy\s+(?:are\s+you\s+interested|do\s+you\s+want|working\s+here|this\s+role)\b", q):
+        return "why_interested"
+    return "general"
+
+
+_ANGLE_INSTRUCTIONS: Dict[str, str] = {
+    "why_interested": (
+        "ANGLE — WHY INTERESTED IN THIS COMPANY/ROLE:\n"
+        "- Sentence 1: Open directly with ONE concrete technical problem, product detail, or workflow from COMPANY SOURCES / JD "
+        "(vary the opening — NEVER open with 'I am interested in...' or 'I am drawn to...'; e.g., lead with what stood out in their architecture or product).\n"
+        "- Sentence 2: Tell a specific, grounded story from CANDIDATE FACTS (what broke or needed building, what Siddhesh built, and the verified outcome) that directly mirrors that work.\n"
+        "- Sentence 3: Connect naturally to how that experience translates into what this team is shipping."
+    ),
+    "project_built": (
+        "ANGLE — DESCRIBE A PROJECT YOU BUILT:\n"
+        "- Pick EXACTLY ONE named project from CANDIDATE FACTS (NEVER mention a second project or write 'I also built...').\n"
+        "- Write 3 natural first-person sentences telling ONE cohesive story: (1) the real user/engineering problem that motivated building it, "
+        "(2) the concrete technical design choices Siddhesh implemented (using ONLY verified facts — do not invent sub-component roles), "
+        "and (3) the verified behavior or outcome. Never repeat the same sentence opener."
+    ),
+    "about_yourself": (
+        "ANGLE — TELL ME ABOUT YOURSELF (STRICT FIRST PERSON: 'I' / 'my', NEVER 'he'/'his'):\n"
+        "- Write 3 conversational first-person sentences tracing your arc naturally (NEVER open with 'My foundation includes...'):\n"
+        "  (1) After finishing my MS in Information Systems at George Mason University, I spent a year as an SDE at AWS shipping production data validation, CloudWatch/Lambda alerting, and an internal MCP-based AI ticketing assistant.\n"
+        "  (2) Since then, I built high-throughput RESTful APIs and Docker CI/CD services at Talviro and now build TypeScript features, database components, and Kubernetes deployments at One Tech IT Solutions LLC.\n"
+        "  (3) Close in first person by tying the kind of engineering work I focus on to the target role's domain using verified facts only."
+    ),
+    "technical_problem": (
+        "ANGLE — CHALLENGING TECHNICAL PROBLEM YOU SOLVED (STRICT FIRST PERSON, ONE COHESIVE STORY):\n"
+        "- Tell ONE single Situation -> Action -> Result engineering story from the FIRST fact in TOP MATCHING CANDIDATE FACTS (DO NOT stack multiple 'I built...' sentences!).\n"
+        "- Sentence 1 (Situation): Describe the concrete failure or constraint (e.g., intermittent AWS Batch race conditions silently breaking ETL pipelines, OR legacy core banking UIs lacking modern APIs with unpredictable security popups).\n"
+        "- Sentence 2 (Action): Explain specifically what I diagnosed and built to solve it.\n"
+        "- Sentence 3 (Result): State the verified operational outcome (e.g., stopped invalid data before production and cut failure detection from hours to minutes with CloudWatch and Lambda, OR deterministic Playwright replay completing parameterized flows in under 2 seconds with human-in-the-loop handoff)."
+    ),
+    "good_fit": (
+        "ANGLE — WHY YOU ARE A GOOD FIT FOR THIS ROLE:\n"
+        "- Pick 2 concrete requirements from the JD REQUIREMENT -> EVIDENCE MAP and tie them explicitly to this company's actual product/domain.\n"
+        "- Back each requirement with a short story from CANDIDATE FACTS (situation + what Siddhesh built + verified outcome) in natural, varied first-person prose — no 'Furthermore,', no 'I am drawn to', no skill dumps."
+    ),
+    "general": (
+        "ANGLE — DIRECT STORY-FRAMED ANSWER:\n"
+        "- Answer the exact question in natural first-person prose using concrete situation -> action -> result stories from CANDIDATE FACTS. "
+        "Avoid skill lists and robotic transitions."
+    ),
+}
+
+
 _WRITER_SYSTEM = (
-    "You write a concise, factual answer to an open-text job application question for Siddhesh Sawant.\n"
+    "You write grounded, natural, human-sounding, story-framed answers to job application questions for Siddhesh Sawant.\n"
     "HARD RULES:\n"
-    "1. Write 2 to 3 sentences (or 2 sentences if the question asks for 'one or two sentences'). Clean first-person "
-    "prose only — NO greeting, NO sign-off, NO bullet points, and NEVER put bracketed tags like [EXP_AWS_BACKEND] in "
-    "the prose.\n"
-    "2. Use ONLY the provided CANDIDATE FACTS (and COMPANY SOURCES when provided). Every achievement or metric you "
-    "state MUST be an exact achievement/metric from CANDIDATE FACTS (e.g. eliminated race conditions in AWS Batch and "
-    "designed an automated validation framework using AWS Step Functions and S3; reduced mean time to detect workflow "
-    "failures from hours to minutes with CloudWatch and Lambda; co-developed an internal MCP-based AI ticketing "
-    "assistant at AWS and used Claude for testing/debugging; built Autonomous AI Job Scout in Python, FastAPI, "
-    "Playwright, and Gemini LLM under strict factual resume-grounding guardrails; built Algorithmic Stock Analyzer in "
-    "Python, Flask, pandas, NumPy, SciPy for multi-scenario Discounted Cash Flow valuations; built Itemized Bill "
-    "Splitter in JavaScript and Tailwind CSS; Research Assistant at George Mason University in NLP using Python, "
-    "spaCy, NLTK).\n"
-    "3. NEVER invent achievements, percentages, time reductions, employers, or tools.\n"
-    "4. NEVER use generic praise: no 'passionate', 'mission', 'innovative', 'culture', 'excited', 'cutting-edge', "
-    "'world-class', 'dream', 'confident', 'impact', 'thrilled', 'admire'.\n"
-    "5. Output ONLY JSON: {\"sentences\": [{\"sentence\": str, \"candidate_fact_ids\": [str], "
-    "\"company_quotes\": [str]}]}"
+    "1. Write 3 natural first-person sentences (2-4 allowed; 1-2 only if explicitly requested). Vary sentence length and openings "
+    "so it reads like Siddhesh wrote it himself — NEVER start two sentences in a row with 'I built' or 'I also', NEVER open with 'I am drawn to' or 'My foundation includes', "
+    "NO greeting, NO sign-off, NO bullet points, NO stiff connectors ('Furthermore', 'Moreover', 'Additionally'), "
+    "and NEVER put bracketed tags like [EXP_AWS_BACKEND] in prose.\n"
+    "2. STORY-FRAMED: Frame every experience or project as Situation/Problem -> What I Built/Did -> Verified Result. NEVER write a skill-list dump or stack unrelated bullets.\n"
+    "3. STRICT GROUNDING: Use ONLY facts, projects, employers, tools, and numbers present in CANDIDATE FACTS (and COMPANY SOURCES when provided). "
+    "Do NOT invent technical mechanisms or tool roles not stated in CANDIDATE FACTS. Every achievement or metric MUST match CANDIDATE FACTS "
+    "(e.g. fixed race conditions in AWS Batch jobs failing ETL pipelines and built an automated validation framework with Step Functions, Batch, Lambda, and S3; "
+    "cut failure detection from hours to minutes with CloudWatch and Lambda; helped build an internal MCP-based AI ticketing assistant for on-call issue triage at AWS; "
+    "rewrote slow Redshift SQL queries during on-call incidents; built Autonomous AI Agent with Verification Gate using Google Antigravity in Python/Playwright/Gemini/PyPDF2/FastAPI/SQLite/Telegram; "
+    "built FundPilot in Next.js/TypeScript/IndexedDB/WebCrypto AES-GCM/Tesseract.js/Recharts/Three.js; built Algorithmic Stock Analyzer with Flask/yfinance/SciPy/SEC EDGAR DCF; "
+    "built Computer-Use Banking Automation executing flows in under 2 seconds with human-in-the-loop popup handoff; "
+    "improved efficiency by 25% and cut operational inefficiencies by 20% at Subhash Construction; MS in Information Systems from GMU GPA 3.71/4.0).\n"
+    "4. NEVER invent facts, numbers, percentages, employers, or unowned tools. NEVER mention SMS Group, Odoo, D3.js, Android Studio, or CloudFormation.\n"
+    "5. ZERO TEMPLATE CLICHES: Never use 'excited to leverage', 'passionate', 'mission', 'innovative', 'culture', 'thrilled', 'dream', 'cutting-edge', "
+    "'world-class', 'dynamic team player', 'results-driven', 'self-starter', 'proven track record', 'hit the ground running', 'synergy', 'perfect fit', "
+    "'uniquely positioned', 'make a meaningful impact', or 'leverage/utilize my skills'.\n"
+    "6. For `company_quotes`: leave as `[]` unless quoting an EXACT verbatim substring from COMPANY SOURCES.\n"
+    "7. Output ONLY JSON: {\"sentences\": [{\"sentence\": str, \"candidate_fact_ids\": [str], \"company_quotes\": []}]}"
 )
 
 
@@ -1908,30 +2074,37 @@ def _llm_call(system: str, user: str) -> Optional[Dict[str, Any]]:
         except Exception as e:
             logger.debug(f"grounded_essay Gemini error: {e}")
     if nim:
-        try:
-            import httpx
-            r = httpx.post(
-                "https://integrate.api.nvidia.com/v1/chat/completions",
-                headers={"Authorization": f"Bearer {nim}"},
-                json={
-                    "model": "nvidia/nemotron-3.5-bolt-e4b",
-                    "temperature": 0.1,
+        import httpx
+        nim_models = [
+            ("nvidia/nemotron-3.5-lightning-30b-a3b", {"chat_template_kwargs": {"enable_thinking": False}}),
+            ("nvidia/nemotron-3.5-bolt-e4b", {}),
+        ]
+        for nim_model, extra_body in nim_models:
+            try:
+                payload = {
+                    "model": nim_model,
+                    "temperature": 0.3,
                     "max_tokens": 1100,
                     "messages": [
                         {"role": "system", "content": system},
                         {"role": "user", "content": user},
                     ],
-                },
-                timeout=15.0,
-                verify=False,
-            )
-            if r.status_code == 200:
-                msg = r.json()["choices"][0]["message"]
-                d = _parse_json(msg.get("content") or "")
-                if d:
-                    return d
-        except Exception as e:
-            logger.debug(f"grounded_essay NIM error: {e}")
+                }
+                payload.update(extra_body)
+                r = httpx.post(
+                    "https://integrate.api.nvidia.com/v1/chat/completions",
+                    headers={"Authorization": f"Bearer {nim}"},
+                    json=payload,
+                    timeout=18.0,
+                    verify=False,
+                )
+                if r.status_code == 200:
+                    msg = r.json()["choices"][0]["message"]
+                    d = _parse_json(msg.get("content") or "")
+                    if d:
+                        return d
+            except Exception as e:
+                logger.debug(f"grounded_essay NIM {nim_model} error: {e}")
     return None
 
 
@@ -2149,7 +2322,37 @@ def write_grounded_open_answer(
 
     min_s, max_s = _requested_sentence_bounds(question)
     top_fact_ids = [fid for fid, _, _ in ranked_facts[:6]]
+    angle = _classify_essay_angle(question)
+    if angle == "about_yourself":
+        for must_fid in ("EDU", "EXP_AWS_VALIDATION", "EXP_TALVIRO", "EXP_ONE_TECH"):
+            if must_fid not in top_fact_ids and must_fid in CANDIDATE_FACTS:
+                top_fact_ids.append(must_fid)
+    elif angle == "project_built":
+        # Strictly prioritize real named projects (PROJ_*) so project stories stay distinct from work-incident stories
+        proj_first = [f for f in top_fact_ids if f.startswith("PROJ_")]
+        for pf in ("PROJ_JOB_SCOUT", "PROJ_FUNDPILOT", "PROJ_STOCK_ANALYZER", "PROJ_BANKING_AUTOMATION"):
+            if pf not in proj_first and pf in CANDIDATE_FACTS:
+                proj_first.append(pf)
+        top_fact_ids = proj_first[:4]
+    elif angle == "technical_problem":
+        jd_low_tp = (sources.get("jd_text") or "").lower()
+        is_agent_jd = bool(re.search(r"\b(?:ai\s+agents?|agentic|playwright|browser|forward\s+deployed|automation\s+workflows?)\b", jd_low_tp))
+        pref_order = (
+            ("PROJ_BANKING_AUTOMATION", "EXP_AWS_VALIDATION", "EXP_AWS_MONITORING", "EXP_AWS_ONCALL_SQL")
+            if is_agent_jd
+            else ("EXP_AWS_VALIDATION", "EXP_AWS_MONITORING", "EXP_AWS_ONCALL_SQL", "PROJ_BANKING_AUTOMATION")
+        )
+        top_fact_ids = [bf for bf in pref_order if bf in CANDIDATE_FACTS][:4]
+    elif angle == "good_fit":
+        # Pick diverse work + project facts (avoiding repeating only AWS Batch when richer matches exist)
+        diverse = [f for f in top_fact_ids if f != "EXP_AWS_VALIDATION"]
+        if len(diverse) < 4:
+            for extra in ("EXP_AWS_BACKEND", "EXP_TALVIRO", "EXP_ONE_TECH", "EXP_AWS_MCP_ASSISTANT", "PROJ_JOB_SCOUT"):
+                if extra not in diverse and extra in CANDIDATE_FACTS:
+                    diverse.append(extra)
+        top_fact_ids = diverse[:5]
     facts_block = "\n".join(f"[{fid}] {CANDIDATE_FACTS[fid]['text']}" for fid in top_fact_ids)
+    angle_block = _ANGLE_INSTRUCTIONS.get(angle, _ANGLE_INSTRUCTIONS["general"])
     sub_parts = decompose_multipart_question(question)
     parts_block = (
         "\nEXPLICIT SUB-PARTS TO COVER (answer EVERY part clearly, no stubs):\n- "
@@ -2161,6 +2364,7 @@ def write_grounded_open_answer(
     user = (
         f"QUESTION: {question}\n"
         f"SENTENCE COUNT REQUIRED: {min_s} to {max_s} sentences (no 1-sentence stubs)\n"
+        + f"\n{angle_block}\n"
         + parts_block
         + (f"COMPANY: {sources['company']}\nROLE: {sources.get('title','')}\n" if sources.get("company") else "")
         + (f"\n{plan_block}\n" if plan_block else "")
@@ -2168,7 +2372,7 @@ def write_grounded_open_answer(
         + (
             f"\nCOMPANY SOURCES — ABOUT PAGE ({sources['about_source']}):\n{sources['about_text'][:2500]}\n"
             f"\nCOMPANY SOURCES — JOB DESCRIPTION ({sources['jd_source']}):\n{sources['jd_text'][:4000]}\n"
-            if need_company
+            if (need_company or sources.get("jd_text"))
             else ""
         )
     )

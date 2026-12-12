@@ -10,6 +10,7 @@ Resume and cover letter are NEVER modified or tailored; this module powers answe
 """
 from __future__ import annotations
 
+import html as _html
 import json
 import logging
 import os
@@ -21,6 +22,89 @@ logger = logging.getLogger(__name__)
 
 _REPO_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_PLANS_LOG_PATH = os.path.join(_REPO_ROOT, "data", "application_answer_plans.jsonl")
+_ATS_JD_CACHE: Dict[str, Tuple[str, str]] = {}
+
+
+def _clean_html_preserving_lines(text: str) -> str:
+    """Strip HTML tags while preserving line breaks on block/list elements so bullets stay intact."""
+    if not text:
+        return ""
+    s = _html.unescape(text)
+    s = re.sub(r"(?i)</?(?:li|p|div|br|h[1-6]|tr|ul|ol)\b[^>]*>", "\n", s)
+    s = re.sub(r"<[^>]+>", " ", s)
+    lines = []
+    for raw in s.splitlines():
+        ln = re.sub(r"[\s\xa0]+", " ", raw).strip()
+        if ln:
+            lines.append(ln)
+    return "\n".join(lines)
+
+
+def fetch_ats_jd_from_url(url: str, timeout: float = 6.0) -> Tuple[str, str]:
+    """
+    Fetch (title, clean_jd_text) directly from public Greenhouse / Ashby / Lever ATS APIs
+    so Answer Planning and Eligibility Gates ALWAYS have the real JD even when the form
+    page itself (e.g. Ashby /application or Lever /apply) hides the description tab.
+    Cached per normalized URL; fails gracefully (returns ('', '')) offline or on non-ATS URLs.
+    """
+    u = (url or "").strip()
+    if not u.startswith(("http://", "https://")):
+        return "", ""
+    cache_key = re.sub(r"[?#].*$", "", u).rstrip("/").lower()
+    if cache_key in _ATS_JD_CACHE:
+        return _ATS_JD_CACHE[cache_key]
+
+    title, jd_text = "", ""
+    try:
+        import httpx
+
+        # 1. Greenhouse: boards.greenhouse.io / job-boards.greenhouse.io
+        m_gh = re.search(r"(?:boards|job-boards)\.greenhouse\.io/([^/?#]+)/jobs/(\d+)", u, re.IGNORECASE)
+        if m_gh:
+            slug, jid = m_gh.group(1), m_gh.group(2)
+            r = httpx.get(f"https://boards-api.greenhouse.io/v1/boards/{slug}/jobs/{jid}", timeout=timeout)
+            if r.status_code == 200:
+                d = r.json()
+                title = (d.get("title") or "").strip()
+                jd_text = _clean_html_preserving_lines(d.get("content") or "")
+
+        # 2. Ashby: jobs.ashbyhq.com/{slug}/{uuid}
+        if not jd_text:
+            m_as = re.search(r"jobs\.ashbyhq\.com/([^/?#]+)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", u, re.IGNORECASE)
+            if m_as:
+                slug, jid = m_as.group(1), m_as.group(2).lower()
+                r = httpx.get(f"https://api.ashbyhq.com/posting-api/job-board/{slug}", timeout=timeout)
+                if r.status_code == 200:
+                    for j in r.json().get("jobs", []):
+                        j_blob = f"{j.get('id','')} {j.get('jobUrl','')} {j.get('applyUrl','')}".lower()
+                        if jid in j_blob:
+                            title = (j.get("title") or "").strip()
+                            raw = j.get("descriptionPlain") or j.get("descriptionHtml") or ""
+                            jd_text = _clean_html_preserving_lines(raw)
+                            break
+
+        # 3. Lever: jobs.lever.co/{slug}/{uuid}
+        if not jd_text:
+            m_lv = re.search(r"jobs\.lever\.co/([^/?#]+)/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})", u, re.IGNORECASE)
+            if m_lv:
+                slug, jid = m_lv.group(1), m_lv.group(2)
+                r = httpx.get(f"https://api.lever.co/v0/postings/{slug}/{jid}", timeout=timeout)
+                if r.status_code == 200:
+                    d = r.json()
+                    title = (d.get("text") or "").strip()
+                    parts = [d.get("descriptionPlain") or ""]
+                    for lst in d.get("lists") or []:
+                        parts.append(f"{lst.get('text','')}\n{_clean_html_preserving_lines(lst.get('content',''))}")
+                    if d.get("additionalPlain"):
+                        parts.append(d.get("additionalPlain"))
+                    jd_text = _clean_html_preserving_lines("\n".join(parts))
+    except Exception as e:
+        logger.debug(f"fetch_ats_jd_from_url({u[:80]}) notice: {e}")
+
+    if len(_ATS_JD_CACHE) >= 256:
+        _ATS_JD_CACHE.pop(next(iter(_ATS_JD_CACHE)), None)
+    _ATS_JD_CACHE[cache_key] = (title, jd_text)
+    return title, jd_text
 
 # Requirement extraction clusters (ordered by engineering signal)
 _REQUIREMENT_CLUSTERS: List[Tuple[str, str, List[str]]] = [
@@ -29,17 +113,28 @@ _REQUIREMENT_CLUSTERS: List[Tuple[str, str, List[str]]] = [
         "AI / LLM systems, agentic workflows, verification, or NLP",
         [
             "llm", "ai", "agent", "agentic", "rag", "mcp", "prompt", "nlp", "gemini", "claude",
-            "openai", "evaluation", "hallucination", "guardrail", "machine learning", "ml",
-            "scikit-learn", "xgboost", "hugging face", "spacy", "nltk", "model",
+            "openai", "evaluation", "hallucination", "guardrail", "generative ai", "genai",
+            "hugging face", "spacy", "nltk", "tool use", "copilot", "ai solutions", "ai-enabled",
+        ],
+    ),
+    (
+        "ml_modeling_research",
+        "Machine learning, statistical modeling, experimentation, and forecasting",
+        [
+            "machine learning", "ml", "scikit-learn", "xgboost", "random forest", "gradient boosting",
+            "model", "modeling", "inference", "training", "experimentation", "a/b test", "a/b testing",
+            "metrics", "causal", "statistical", "statistics", "forecasting", "classification",
+            "regression", "feature engineering", "data science", "data scientist",
         ],
     ),
     (
         "backend_apis",
         "Backend services, RESTful APIs, distributed systems, or microservices",
         [
-            "backend", "api", "rest", "restful", "microservice", "distributed", "fastapi",
-            "flask", "node", "node.js", "express", "express.js", "python", "java", "typescript",
-            "scalable", "high-throughput", "throughput", "concurrency", "latency", "server",
+            "backend", "back-end", "api", "apis", "rest", "restful", "microservice", "microservices",
+            "distributed", "fastapi", "flask", "node", "node.js", "express", "express.js",
+            "python", "java", "typescript", "c++", "server", "service", "services", "integration",
+            "integrations", "webhook", "sdk", "software engineer", "software developer",
         ],
     ),
     (
@@ -48,27 +143,38 @@ _REQUIREMENT_CLUSTERS: List[Tuple[str, str, List[str]]] = [
         [
             "aws", "s3", "ec2", "lambda", "step functions", "batch", "api gateway", "cloudwatch",
             "iam", "ecs", "ebs", "sns", "sqs", "docker", "kubernetes", "k8s", "ci/cd",
-            "deployment", "pipeline", "monitoring", "alerting", "reliability", "infrastructure",
-            "devops", "linux",
+            "deployment", "monitoring", "alerting", "observability", "reliability", "infrastructure",
+            "devops", "linux", "cloud", "container", "containers", "on-call", "incident",
         ],
     ),
     (
         "data_etl_sql",
-        "Data engineering, ETL pipelines, SQL optimization, warehouses, or analytics",
+        "Data engineering, ETL pipelines, SQL optimization, warehouses, or schema design",
         [
-            "data", "etl", "elt", "pipeline", "sql", "postgresql", "postgres", "mongodb",
-            "redshift", "snowflake", "sqlite", "dynamodb", "database", "schema", "query",
-            "validation", "pandas", "numpy", "scipy", "analytics", "power bi", "tableau",
-            "dashboard", "dcf", "financial", "sec edgar", "quant",
+            "data", "etl", "elt", "pipeline", "pipelines", "sql", "postgresql", "postgres",
+            "mongodb", "redshift", "snowflake", "sqlite", "dynamodb", "database", "databases",
+            "schema", "query", "queries", "warehouse", "data modeling", "ingestion", "validation",
+            "pandas", "numpy", "scipy",
+        ],
+    ),
+    (
+        "analytics_finance_bi",
+        "Business / financial analytics, reporting, KPI dashboards, and reconciliation",
+        [
+            "analytics", "analyst", "power bi", "tableau", "excel", "dashboard", "dashboards",
+            "reporting", "kpi", "kpis", "dcf", "financial", "finance", "sec edgar", "quant",
+            "reconciliation", "surveillance", "revenue", "strategy", "forecast", "fp&a",
+            "data entry", "audit", "accuracy", "spreadsheet", "operations",
         ],
     ),
     (
         "fullstack_frontend",
-        "Full-stack / frontend web development (React, Next.js, TypeScript, PWA)",
+        "Full-stack / frontend web development (React, Next.js, TypeScript, UI/PWA)",
         [
             "full-stack", "fullstack", "full stack", "frontend", "front-end", "react",
             "react.js", "next.js", "nextjs", "typescript", "javascript", "tailwind",
             "pwa", "indexeddb", "webcrypto", "recharts", "three.js", "ui", "ux", "web app",
+            "browser", "html", "css",
         ],
     ),
     (
@@ -76,8 +182,26 @@ _REQUIREMENT_CLUSTERS: List[Tuple[str, str, List[str]]] = [
         "Automated testing, browser automation, validation gates, and debugging",
         [
             "test", "testing", "pytest", "automated", "automation", "playwright", "validation",
-            "debugging", "root-cause", "root cause", "quality", "reliability", "verification",
-            "integration test", "unit test",
+            "debugging", "debug", "root-cause", "root cause", "quality", "verification",
+            "integration test", "unit test", "qa", "regression", "reproducibility",
+        ],
+    ),
+    (
+        "security_trust_compliance",
+        "Security, access control (IAM), encryption, trust & safety, and auditability",
+        [
+            "security", "iam", "authentication", "authorization", "encryption", "aes-gcm",
+            "trust", "safety", "abuse", "fraud", "compliance", "audit", "privacy", "access control",
+            "secure", "guardrails", "policy",
+        ],
+    ),
+    (
+        "systems_performance_scale",
+        "Performance optimization, latency, concurrency, and high-throughput systems",
+        [
+            "scalable", "scale", "high-throughput", "throughput", "concurrency", "latency",
+            "performance", "bottleneck", "bottlenecks", "optimization", "optimize", "race condition",
+            "low-latency", "real-time", "realtime", "availability", "fault-tolerant",
         ],
     ),
     (
@@ -85,8 +209,9 @@ _REQUIREMENT_CLUSTERS: List[Tuple[str, str, List[str]]] = [
         "End-to-end delivery, cross-functional collaboration, or forward-deployed engineering",
         [
             "forward deployed", "fde", "end-to-end", "ownership", "production", "ship",
-            "customer", "stakeholder", "cross-functional", "collaborate", "support",
-            "post-trade", "operations", "workflow", "orchestration",
+            "customer", "customers", "client", "clients", "stakeholder", "stakeholders",
+            "cross-functional", "collaborate", "collaboration", "consulting", "solutions",
+            "support", "workflow", "workflows", "orchestration", "partner", "partners",
         ],
     ),
 ]
@@ -120,21 +245,31 @@ def extract_jd_requirements(
     title: str,
     jd_text: str = "",
     about_text: str = "",
-    max_requirements: int = 8,
+    max_requirements: int = 10,
 ) -> List[Dict[str, Any]]:
     """
     Parse a specific JD + role title into concrete, non-boilerplate requirements
     with matched keywords and verbatim JD excerpts.
+    Cleans HTML tags while preserving line breaks so Greenhouse/Lever HTML JDs
+    produce granular, verbatim requirement lines.
     """
-    combined = f"{title or ''}\n{jd_text or ''}\n{about_text or ''}"
+    clean_jd = _clean_html_preserving_lines(jd_text or "")
+    clean_about = _clean_html_preserving_lines(about_text or "")
+    combined = f"{title or ''}\n{clean_jd}\n{clean_about}"
     combined_low = _norm(combined)
 
     # Extract clean non-boilerplate JD lines/bullets for verbatim requirement excerpts
     clean_lines: List[str] = []
-    for raw_ln in (jd_text or "").splitlines():
+    for raw_ln in clean_jd.splitlines():
         ln = re.sub(r"^[\s•\-\*–—\d\.\)]+", "", raw_ln).strip()
-        if 25 <= len(ln) <= 260 and not _BOILERPLATE_LINE_RE.search(ln):
+        if 20 <= len(ln) <= 320 and not _BOILERPLATE_LINE_RE.search(ln):
             clean_lines.append(ln)
+        elif len(ln) > 320 and not _BOILERPLATE_LINE_RE.search(ln):
+            # Split long paragraphs into sentences so excerpts stay crisp
+            for sent in re.split(r"(?<=[.!?])\s+", ln):
+                s = sent.strip()
+                if 20 <= len(s) <= 280 and not _BOILERPLATE_LINE_RE.search(s):
+                    clean_lines.append(s)
 
     requirements: List[Dict[str, Any]] = []
     for cat_id, cat_label, kws in _REQUIREMENT_CLUSTERS:
@@ -226,18 +361,28 @@ def map_requirements_to_evidence(
             # Category alignment bonus
             cat = req.get("category", "")
             kinds = [k.lower() for k in fobj.get("kinds", [])]
-            if cat == "ai_llm_agents" and ("ai" in kinds or "ml" in kinds):
+            if cat == "ai_llm_agents" and ("ai" in kinds or "llm" in kinds or "nlp" in kinds):
+                sc += 3
+            elif cat == "ml_modeling_research" and ("ml" in kinds or "ai" in kinds or "research" in kinds):
                 sc += 3
             elif cat == "backend_apis" and ("backend" in kinds or "api" in kinds):
                 sc += 2
-            elif cat == "cloud_infra_devops" and ("aws" in kinds or "devops" in kinds):
+            elif cat == "cloud_infra_devops" and ("aws" in kinds or "devops" in kinds or "monitoring" in kinds or "kubernetes" in kinds):
                 sc += 3
-            elif cat == "data_etl_sql" and ("data" in kinds or "sql" in kinds):
+            elif cat == "data_etl_sql" and ("data" in kinds or "sql" in kinds or "etl" in kinds):
                 sc += 2
-            elif cat == "fullstack_frontend" and ("frontend" in kinds or "typescript" in kinds or "web" in kinds):
+            elif cat == "analytics_finance_bi" and ("finance" in kinds or "bi" in kinds or "analytics" in kinds or "data" in kinds):
                 sc += 3
-            elif cat == "testing_automation_qa" and ("testing" in kinds or "automation" in kinds or "validation" in kinds):
+            elif cat == "fullstack_frontend" and ("frontend" in kinds or "typescript" in kinds or "fullstack" in kinds or "javascript" in kinds):
                 sc += 3
+            elif cat == "testing_automation_qa" and ("testing" in kinds or "automation" in kinds or "bug" in kinds or "challenge" in kinds):
+                sc += 3
+            elif cat == "security_trust_compliance" and ("security" in kinds or "backend" in kinds or "automation" in kinds):
+                sc += 3
+            elif cat == "systems_performance_scale" and ("bug" in kinds or "challenge" in kinds or "sql" in kinds or "backend" in kinds):
+                sc += 2
+            elif cat == "customer_fde_ownership" and ("fit" in kinds or "experience" in kinds or "automation" in kinds):
+                sc += 2
             if sc > 0:
                 scored_facts.append((sc, fid, fobj, sorted(set(matched_terms))))
 
@@ -286,6 +431,8 @@ def build_requirement_evidence_plan(
 ) -> Dict[str, Any]:
     """
     Build the complete JD Requirement -> Verified Candidate Evidence plan for an application.
+    Automatically hydrates JD text + title from public ATS APIs when `jd_text` is short/empty
+    and `url` is a live Greenhouse/Ashby/Lever posting URL.
     """
     if profile is None:
         try:
@@ -294,14 +441,23 @@ def build_requirement_evidence_plan(
         except Exception:
             profile = {}
 
-    reqs = extract_jd_requirements(title=title, jd_text=jd_text, about_text=about_text)
+    eff_title = (title or "").strip()
+    eff_jd = (jd_text or "").strip()
+    if len(eff_jd) < 200 and (url or "").startswith(("http://", "https://")):
+        fetched_title, fetched_jd = fetch_ats_jd_from_url(url)
+        if fetched_jd and len(fetched_jd) > len(eff_jd):
+            eff_jd = fetched_jd
+        if fetched_title and not eff_title:
+            eff_title = fetched_title
+
+    reqs = extract_jd_requirements(title=eff_title, jd_text=eff_jd, about_text=about_text)
     mapping = map_requirements_to_evidence(reqs, profile=profile)
     plan: Dict[str, Any] = {
         "timestamp": datetime.now(timezone.utc).isoformat(),
         "company": (company or "").strip(),
-        "title": (title or "").strip(),
+        "title": eff_title,
         "url": (url or "").strip(),
-        "jd_chars": len(jd_text or ""),
+        "jd_chars": len(eff_jd),
         "about_chars": len(about_text or ""),
         "requirements_count": len(reqs),
         "requirement_evidence_map": mapping,

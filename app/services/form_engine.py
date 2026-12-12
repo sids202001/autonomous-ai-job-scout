@@ -198,7 +198,7 @@ def classify_field_semantics(
             return "cover_letter_upload"
         if "transcript" in ident_low or "transcript" in lbl_low:
             return "transcript_upload"
-        if "resume" in ident_low or "cv" in ident_low or "resume" in lbl_low or ("attach" in lbl_low and "additional" not in lbl_low):
+        if "resume" in ident_low or "cv" in ident_low or "resume" in lbl_low or re.search(r"\b(?:resume|cv)\b", low):
             return "resume_upload"
         return "other_file_upload"
 
@@ -217,6 +217,16 @@ def classify_field_semantics(
         return "preferred_name"
     if widget_type == "text" and ("email" in ident_low or re.search(r"^e-?mail\b", lbl_low)):
         return "email"
+    # Phone country calling code (Greenhouse Remix #country React-Select or native country_code select)
+    if (
+        widget_type in ("react_select", "native_select")
+        and (
+            dom_id.lower() in ("country", "phone_country_code", "job_application_phone_country_code")
+            or name.lower() in ("country", "phone_country_code")
+            or re.search(r"\b(?:phone\s*country|country\s*code|calling\s*code)\b", low)
+        )
+    ):
+        return "phone_country_code"
     if "phone" in ident_low or re.search(r"^phone\b|^mobile\b", lbl_low):
         return "phone"
     if "pronoun" in lbl_low:
@@ -266,12 +276,15 @@ def classify_field_semantics(
     if widget_type == "checkbox_group" and _CREDENTIAL_GROUP_RE.search(low):
         return "credential_checkbox_group"
 
-    # Consent / acknowledgment single checkboxes (even WITHOUT asterisk!)
+    # Consent / acknowledgment single checkboxes & dropdowns (even WITHOUT asterisk!)
     if widget_type == "checkbox_single":
         if _NON_STANDARD_WAIVER_RE.search(low):
             return "non_standard_waiver"
         if _CONSENT_ACK_RE.search(low):
             return "consent_acknowledgment"
+    if widget_type in ("react_select", "native_select", "radio_group"):
+        if _CONSENT_ACK_RE.search(low) and not _NON_STANDARD_WAIVER_RE.search(low):
+            return "consent_acknowledgment_select"
 
     # Gender same as sex registered at birth (from Cisgender canonical)
     if _GENDER_BIRTH_RE.search(low):
@@ -377,7 +390,14 @@ async def extract_form_model(target, ats: str = "auto") -> FormModel:
                 if (cont.classList.contains('text-input-wrapper') && cont.querySelector('input#country') && cont.querySelector('input#phone')) {
                     return;
                 }
-                const inputs = Array.from(cont.querySelectorAll('input, textarea, select')).filter(i => i.type !== 'hidden' && !seenEls.has(i));
+                const inputs = Array.from(cont.querySelectorAll('input, textarea, select')).filter(i => {
+                    if (i.type === 'hidden' || seenEls.has(i)) return false;
+                    // Skip intl-tel-input internal country search filter inputs (not real form fields)
+                    if ((i.id && /^iti-\d+__search-input$/i.test(i.id)) || i.classList.contains('iti__search-input') || i.closest('.iti__dropdown-content, .iti__country-list')) {
+                        return false;
+                    }
+                    return true;
+                });
                 if (!inputs.length) return;
 
                 const lblEl = cont.querySelector('legend, label.ashby-application-form-question-title, .ashby-application-form-question-title, .application-label, label');
@@ -759,6 +779,8 @@ def plan_form_answers(
             pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "fill", truth["PREFERRED_NAME"], "profile:personal_info.preferred_name")
         elif sem == "email":
             pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "fill", truth["EMAIL"], "profile:personal_info.email")
+        elif sem == "phone_country_code":
+            pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "select", "United States +1", "profile:phone_country_code", f.options)
         elif sem == "phone":
             pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "fill", truth["PHONE"], "profile:personal_info.phone")
         elif sem == "pronouns":
@@ -777,6 +799,9 @@ def plan_form_answers(
             pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "fill", truth["LOCATION"], "profile:personal_info.location")
         elif sem == "consent_acknowledgment":
             pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "check", True, "rule:standard_consent_ack", f.options)
+        elif sem == "consent_acknowledgment_select":
+            chosen = _pick_opt(["acknowledge/confirm", "i acknowledge", "i consent", "i agree", "confirm", "yes"], f.options) if f.options else "Acknowledge/Confirm"
+            pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "select", chosen or "Acknowledge/Confirm", "rule:standard_consent_ack_select", f.options)
         elif sem == "non_standard_waiver":
             if f.required:
                 pa = PlannedAnswer(f.field_id, f.label, sem, f.widget_type, f.required, "halt_unknown", None, "hard_limit:non_standard_waiver", f.options)
@@ -944,6 +969,33 @@ def plan_form_answers(
                 except Exception as e:
                     logger.debug(f"Planner QA exception on '{f.label}': {e}")
                     ans = None
+
+            # Tier-2 citation-verified closed-world Q&A fallback for novel/unseen phrasing of record facts
+            if ans is None and f.required:
+                try:
+                    from app.services.closed_world_qa import answer_from_closed_world
+                    cw_res = answer_from_closed_world(
+                        f.label,
+                        choices=f.options or None,
+                        profile=prof,
+                        is_required=f.required,
+                        allow_llm=False,  # Deterministic Tier-1 offline-safe; live form_filler also invokes Tier-2 LLM
+                    )
+                    if cw_res and cw_res.answer:
+                        ans = cw_res.answer
+                        source_rule = f"closed_world:{cw_res.tier}"
+                except Exception:
+                    pass
+
+            # Honor explicit "if no, please say/enter N/A" instructions on free-text referral/follow-up fields
+            if (
+                f.widget_type in ("text", "textarea")
+                and isinstance(ans, str)
+                and ans.strip().lower() == "no"
+                and re.search(r"\bif\s+no\b[^.?\n]{0,40}\b(?:say|enter|put|write|type|indicate|respond|state)\s+['\"]?n/?a\b", f.label, re.IGNORECASE)
+            ):
+                ans = "N/A"
+                source_rule = f"{source_rule}+explicit_na_instruction"
 
             if ans is not None and (isinstance(ans, (list, bool)) or str(ans).strip() != ""):
                 if f.widget_type == "react_select_multi" or isinstance(ans, list):
@@ -1488,7 +1540,25 @@ def diagnose_semantic_mismatch(spec: FieldSpec, pa: PlannedAnswer, readback: Any
     if pa.action == "select":
         if not readback:
             return f"Selection '{spec.label}' is empty (expected '{pa.value}')"
-        if str(readback).strip().lower() != str(pa.value).strip().lower() and str(pa.value).strip().lower() not in str(readback).strip().lower():
+        rb_low = str(readback).strip().lower()
+        exp_low = str(pa.value).strip().lower()
+        if spec.semantic_class == "phone_country_code":
+            if "+1" in rb_low or "united states" in rb_low or rb_low == "us":
+                return None
+        if spec.semantic_class == "consent_acknowledgment_select" or re.search(r"\b(?:acknowledge|privacy\s+(?:statement|policy|notice)|consent)\b", spec.label, re.IGNORECASE):
+            if any(k in rb_low for k in ("acknowledge", "confirm", "agree", "consent", "accept", "yes")):
+                return None
+        if spec.semantic_class == "disability_eeo":
+            if ("no" in exp_low or "do not" in exp_low) and ("no" in rb_low or "do not" in rb_low or "don't" in rb_low):
+                return None
+            if ("decline" in exp_low or "prefer not" in exp_low) and ("decline" in rb_low or "prefer not" in rb_low or "do not wish" in rb_low):
+                return None
+        # Synonym normalization for EEO/education selects (e.g. "Asian" vs "Asian (Not Hispanic or Latino)", "No" vs "I am not a protected veteran")
+        if exp_low == "no" and any(k in rb_low for k in ("not a protected veteran", "i am not", "no, i do not", "no, i don't")):
+            return None
+        if exp_low == "asian" and "asian" in rb_low and not any(b in rb_low for b in ("caucasian", "white", "black")):
+            return None
+        if rb_low != exp_low and exp_low not in rb_low and rb_low not in exp_low:
             return f"Selection mismatch: intended='{pa.value}', got='{readback}'"
         return None
 
@@ -1497,9 +1567,17 @@ def diagnose_semantic_mismatch(spec: FieldSpec, pa: PlannedAnswer, readback: Any
         exp_str = str(pa.value or "").strip()
         if not rb_str:
             return f"Text field '{spec.label}' is empty (expected '{exp_str[:40]}')"
+        if spec.semantic_class == "phone":
+            d_rb = re.sub(r"\D", "", rb_str)
+            d_exp = re.sub(r"\D", "", exp_str)
+            if d_rb and d_exp and (d_rb == d_exp or d_rb.endswith(d_exp) or d_exp.endswith(d_rb)):
+                return None
         if spec.semantic_class == "location_autocomplete":
             if "washington" in exp_str.lower() and ("washington" in rb_str.lower() and ("dc" in rb_str.lower() or "d.c." in rb_str.lower() or "district of columbia" in rb_str.lower())):
                 return None
+        # Equivalent "No" / "N/A" when field explicitly says "If no, please say N/A"
+        if rb_str.lower() in ("n/a", "na", "none", "no") and exp_str.lower() in ("n/a", "na", "none", "no"):
+            return None
         # Date format normalization (YYYY-MM-DD vs MM/DD/YYYY, tolerating browser UTC ±1 day datepicker display)
         if spec.widget_type == "date" or re.match(r"^\d{4}-\d{2}-\d{2}$", exp_str):
             def _parse_d(s: str):

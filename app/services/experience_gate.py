@@ -22,7 +22,7 @@ logger = logging.getLogger(__name__)
 # Seniority titles that immediately disqualify a posting
 SENIOR_TITLE_PATTERNS = [
     r"\bsenior\b",
-    r"\bsr\.?\b",
+    r"\bsr(?:\.|\b)",
     r"\bstaff\b",
     r"\bprincipal\b",
     r"\blead\b",

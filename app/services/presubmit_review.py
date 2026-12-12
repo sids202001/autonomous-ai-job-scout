@@ -365,10 +365,19 @@ def _evaluate_field_deterministic(
         except Exception:
             pass
         try:
-            from app.services.grounded_essay import is_open_text_question, verify_open_text_field, check_multipart_coverage
+            from app.services.grounded_essay import (
+                is_open_text_question,
+                verify_open_text_field,
+                check_multipart_coverage,
+                check_template_language,
+            )
             if is_open_text_question(label) or len(val) > 80:
                 if profile_strings is not None and val_low in profile_strings:
                     return _pass("Value grounded directly in profile.json")
+                # Item 7: Template-language & buzzword-stuffing check on every open-text essay
+                tmpl_errs = check_template_language(val, question=label)
+                if tmpl_errs:
+                    return _fail(f"Essay template-language gate failed: {'; '.join(tmpl_errs[:2])}")
                 # P1.10: Reject stub answers and missed multi-part sub-questions on coverage, not just truth
                 if is_open_text_question(label):
                     cov_errs = check_multipart_coverage(label, val)
